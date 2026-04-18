@@ -1,21 +1,21 @@
-const db = require('./db');
+import db from './db';
 
 const settingsModel = {
-  getAllSettings: () => {
+  getAllSettings: (): Record<string, string> => {
     const rows = db.prepare('SELECT key, value FROM system_settings').all();
-    const settings = {};
-    rows.forEach(row => {
+    const settings: Record<string, string> = {};
+    rows.forEach((row: any) => {
       settings[row.key] = row.value;
     });
     return settings;
   },
 
-  getSetting: (key) => {
-    const row = db.prepare('SELECT value FROM system_settings WHERE key = ?').get(key);
+  getSetting: (key: string): string | null => {
+    const row = db.prepare('SELECT value FROM system_settings WHERE key = ?').get(key) as any;
     return row ? row.value : null;
   },
 
-  updateSetting: (key, value) => {
+  updateSetting: (key: string, value: string) => {
     // Upsert into system_settings
     const stmt = db.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
     stmt.run(key, value);
@@ -23,4 +23,4 @@ const settingsModel = {
   }
 };
 
-module.exports = settingsModel;
+export default settingsModel;

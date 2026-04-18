@@ -25,7 +25,7 @@ export default function Settings() {
       });
   }, []);
 
-  const handleChange = (e) => {
+  const handleChange = (e: any) => {
     setSettings(prev => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
@@ -38,7 +38,7 @@ export default function Settings() {
       });
       setSettings(resp.settings);
       toast.success('Rules updated active immediately');
-    } catch (err) {
+    } catch (err: any) {
       toast.error('Failed to save settings');
     } finally {
       setSaving(false);

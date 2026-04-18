@@ -1,7 +1,8 @@
-const settingsModel = require('../models/settingsModel');
+import { Request, Response, NextFunction } from 'express';
+import settingsModel from '../models/settingsModel';
 
 const settingsController = {
-  getSettings: (req, res) => {
+  getSettings: (req: Request | any, res: Response | any) => {
     try {
       const settings = settingsModel.getAllSettings();
       res.json(settings);
@@ -11,7 +12,7 @@ const settingsController = {
     }
   },
 
-  updateSettings: (req, res) => {
+  updateSettings: (req: Request | any, res: Response | any) => {
     try {
       const updates = req.body; // Expecting { key1: val1, key2: val2 }
       
@@ -19,7 +20,7 @@ const settingsController = {
       
       for (const [key, value] of Object.entries(updates)) {
         if (allowedKeys.includes(key)) {
-          settingsModel.updateSetting(key, value);
+          settingsModel.updateSetting(key, value as string);
         }
       }
 
@@ -31,4 +32,4 @@ const settingsController = {
   }
 };
 
-module.exports = settingsController;
+export default settingsController;

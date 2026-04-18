@@ -1,11 +1,12 @@
+import React from 'react';
 import { createContext, useContext, useState, useEffect } from 'react';
 import { fetchApi } from '../services/api';
 
-const AuthContext = createContext();
+const AuthContext = createContext<any>(null);
 
 export const useAuth = () => useContext(AuthContext);
 
-export const AuthProvider = ({ children }) => {
+export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [firstRun, setFirstRun] = useState(false);
@@ -19,12 +20,12 @@ export const AuthProvider = ({ children }) => {
         try {
           const { user } = await fetchApi('/auth/me');
           setUser(user);
-        } catch (authErr) {
+        } catch (authErr: any) {
           // Not logged in, that's fine
           setUser(null);
         }
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to load system status', err);
     } finally {
       setLoading(false);
@@ -35,7 +36,7 @@ export const AuthProvider = ({ children }) => {
     checkStatus();
   }, []);
 
-  const login = async (username, password) => {
+  const login = async (username: string, password: string) => {
     const data = await fetchApi('/auth/login', {
       method: 'POST',
       body: { username, password }
@@ -49,7 +50,7 @@ export const AuthProvider = ({ children }) => {
     setUser(null);
   };
 
-  const completeSetup = async (username, password) => {
+  const completeSetup = async (username: string, password: string) => {
     await fetchApi('/auth/setup', {
       method: 'POST',
       body: { username, password }

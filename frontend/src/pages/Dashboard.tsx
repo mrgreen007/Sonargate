@@ -6,18 +6,18 @@ import { LogOut, Activity, Settings as SettingsIcon, UploadCloud, FileAudio, Che
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
-const fetcher = url => fetchApi(url);
+const fetcher = (url: string) => fetchApi(url);
 
 export default function Dashboard() {
   const { user, logout } = useAuth();
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const fileInputRef = useRef(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Poll ledger every 2 seconds
   const { data: ledger, mutate } = useSWR('/ingest/ledger', fetcher, { refreshInterval: 2000 });
 
-  const handleDrag = (e) => {
+  const handleDrag = (e: any) => {
     e.preventDefault();
     e.stopPropagation();
     if (e.type === 'dragenter' || e.type === 'dragover') {
@@ -27,7 +27,7 @@ export default function Dashboard() {
     }
   };
 
-  const handleDrop = (e) => {
+  const handleDrop = (e: any) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(false);
@@ -36,13 +36,13 @@ export default function Dashboard() {
     }
   };
 
-  const handleFileSelect = (e) => {
+  const handleFileSelect = (e: any) => {
     if (e.target.files && e.target.files[0]) {
       handleFileUpload(e.target.files[0]);
     }
   };
 
-  const handleFileUpload = async (file) => {
+  const handleFileUpload = async (file: File) => {
     if (!file.name.toLowerCase().endsWith('.flac')) {
       toast.error('Only .flac files are supported currently');
       return;
@@ -59,16 +59,16 @@ export default function Dashboard() {
       });
       toast.success(resp.message);
       mutate(); // Immediately refresh ledger SWR cache
-    } catch (err) {
+    } catch (err: any) {
       toast.error(err.message || 'Upload failed');
     } finally {
       setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = null; // reset
+      if (fileInputRef.current) fileInputRef.current.value = ''; // reset
     }
   };
 
   // Status Badge Component
-  const StatusBadge = ({ status }) => {
+  const StatusBadge = ({ status }: { status: string }) => {
     let color = '#8b92a5';
     let Icon = Clock;
     
@@ -165,7 +165,7 @@ export default function Dashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {ledger.map((job) => (
+                  {ledger.map((job: any) => (
                     <tr key={job.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.02)' }}>
                       <td style={{ padding: '12px 8px' }}>
                         <span style={{ 

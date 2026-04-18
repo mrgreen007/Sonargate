@@ -1,6 +1,6 @@
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
-export const fetchApi = async (endpoint, options = {}) => {
+export const fetchApi = async (endpoint: string, options: any = {}) => {
   const url = `${API_BASE}${endpoint}`;
   
   const headers = {
@@ -26,7 +26,7 @@ export const fetchApi = async (endpoint, options = {}) => {
   let data;
   try {
     data = await response.json();
-  } catch (err) {
+  } catch (err: any) {
     data = null;
   }
 

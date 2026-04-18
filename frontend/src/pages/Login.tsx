@@ -12,14 +12,14 @@ export default function Login() {
   const { login } = useAuth();
   const navigate = useNavigate();
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = async (e: any) => {
     e.preventDefault();
     setIsSubmitting(true);
     
     try {
       await login(username, password);
       navigate('/');
-    } catch (err) {
+    } catch (err: any) {
       toast.error(err.message || 'Invalid credentials');
     } finally {
       setIsSubmitting(false);
@@ -44,7 +44,7 @@ export default function Login() {
               required
               placeholder="e.g. admin"
               value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={(e: any) => setUsername(e.target.value)}
             />
           </div>
           
@@ -56,7 +56,7 @@ export default function Login() {
               required
               placeholder="••••••••"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e: any) => setPassword(e.target.value)}
             />
           </div>
 

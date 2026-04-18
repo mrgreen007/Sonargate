@@ -1,3 +1,4 @@
+import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from './contexts/AuthContext';
 import Setup from './pages/Setup';
@@ -5,20 +6,20 @@ import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Settings from './pages/Settings';
 
-const ProtectedRoute = ({ children }) => {
+const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const { user } = useAuth();
   if (!user) return <Navigate to="/login" replace />;
   return children;
 };
 
-const PublicRoute = ({ children }) => {
+const PublicRoute = ({ children }: { children: React.ReactNode }) => {
   const { user, firstRun } = useAuth();
   if (firstRun) return <Navigate to="/setup" replace />;
   if (user) return <Navigate to="/" replace />;
   return children;
 };
 
-const SetupRoute = ({ children }) => {
+const SetupRoute = ({ children }: { children: React.ReactNode }) => {
   const { firstRun } = useAuth();
   if (!firstRun) return <Navigate to="/login" replace />;
   return children;

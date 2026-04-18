@@ -1,11 +1,11 @@
-const express = require('express');
-const cors = require('cors');
-const cookieParser = require('cookie-parser');
-const path = require('path');
-const { initDatabase } = require('./models/schema');
-const authRoutes = require('./routes/authRoutes');
-const settingsRoutes = require('./routes/settingsRoutes');
-const ingestionRoutes = require('./routes/ingestionRoutes');
+import express from 'express';
+import cors from 'cors';
+import cookieParser from 'cookie-parser';
+import path from 'path';
+import { initDatabase } from './models/schema';
+import authRoutes from './routes/authRoutes';
+import settingsRoutes from './routes/settingsRoutes';
+import ingestionRoutes from './routes/ingestionRoutes';
 
 const app = express();
 const PORT = process.env.PORT || 3000;

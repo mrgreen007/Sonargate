@@ -1,12 +1,13 @@
-const bcrypt = require('bcrypt');
-const jwt = require('jsonwebtoken');
-const userModel = require('../models/userModel');
+import { Request, Response, NextFunction } from 'express';
+import bcrypt from 'bcrypt';
+import jwt from 'jsonwebtoken';
+import userModel from '../models/userModel';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'sonargate-unsafe-default-secret-please-change';
 
 const authController = {
   // Check if the system has 0 users (triggers React First-Run Setup)
-  getSystemStatus: (req, res) => {
+  getSystemStatus: (req: Request | any, res: Response | any) => {
     try {
       const count = userModel.getUserCount();
       return res.json({ firstRun: count === 0 });
@@ -16,7 +17,7 @@ const authController = {
     }
   },
 
-  setupAdmin: async (req, res) => {
+  setupAdmin: async (req: Request | any, res: Response | any) => {
     try {
       const count = userModel.getUserCount();
       if (count > 0) {
@@ -39,7 +40,7 @@ const authController = {
     }
   },
 
-  login: async (req, res) => {
+  login: async (req: Request | any, res: Response | any) => {
     try {
       const { username, password } = req.body;
       if (!username || !password) {
@@ -81,15 +82,15 @@ const authController = {
     }
   },
 
-  logout: (req, res) => {
+  logout: (req: Request | any, res: Response | any) => {
     res.clearCookie('sonargate_auth');
     res.json({ message: 'Logged out' });
   },
 
   // Returns current authenticated user
-  me: (req, res) => {
+  me: (req: Request | any, res: Response | any) => {
     res.json({ user: req.user });
   }
 };
 
-module.exports = authController;
+export default authController;

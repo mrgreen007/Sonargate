@@ -1,7 +1,7 @@
-const db = require('./db');
+import db from './db';
 
 const ledgerModel = {
-  createPendingJob: (id, sourceType, sourceReference, originalFilename) => {
+  createPendingJob: (id: string, sourceType: string, sourceReference: string, originalFilename: string) => {
     const stmt = db.prepare(`
       INSERT INTO ledger (id, source_type, source_reference, original_filename, status) 
       VALUES (?, ?, ?, ?, 'PENDING')
@@ -10,21 +10,21 @@ const ledgerModel = {
     return id;
   },
 
-  updateJobStatus: (id, status, finalPath = null, errorReason = null) => {
+  updateJobStatus: (id: string, status: string, finalPath: string | null = null, errorReason: string | null = null) => {
     const stmt = db.prepare(`
       UPDATE ledger SET status = ?, final_path = ?, error_reason = ? WHERE id = ?
     `);
     stmt.run(status, finalPath, errorReason, id);
   },
 
-  getRecentJobs: (limit = 100) => {
+  getRecentJobs: (limit: number = 100) => {
     return db.prepare('SELECT * FROM ledger ORDER BY created_at DESC LIMIT ?').all(limit);
   },
 
-  checkExistsByReference: (sourceReference) => {
+  checkExistsByReference: (sourceReference: string): any => {
     const row = db.prepare('SELECT id, status FROM ledger WHERE source_reference = ?').get(sourceReference);
     return row;
   }
 };
 
-module.exports = ledgerModel;
+export default ledgerModel;

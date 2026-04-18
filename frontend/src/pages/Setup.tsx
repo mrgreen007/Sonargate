@@ -13,7 +13,7 @@ export default function Setup() {
   const { completeSetup } = useAuth();
   const navigate = useNavigate();
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = async (e: any) => {
     e.preventDefault();
     if (password !== confirmPassword) {
       toast.error('Passwords do not match');
@@ -29,7 +29,7 @@ export default function Setup() {
       await completeSetup(username, password);
       toast.success('Sonargate initialized successfully!');
       navigate('/');
-    } catch (err) {
+    } catch (err: any) {
       toast.error(err.message || 'Setup failed');
     } finally {
       setIsSubmitting(false);
@@ -54,7 +54,7 @@ export default function Setup() {
               required
               placeholder="e.g. admin"
               value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={(e: any) => setUsername(e.target.value)}
             />
           </div>
           
@@ -66,7 +66,7 @@ export default function Setup() {
               required
               placeholder="••••••••"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e: any) => setPassword(e.target.value)}
             />
           </div>
 
@@ -78,7 +78,7 @@ export default function Setup() {
               required
               placeholder="••••••••"
               value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
+              onChange={(e: any) => setConfirmPassword(e.target.value)}
             />
           </div>
 

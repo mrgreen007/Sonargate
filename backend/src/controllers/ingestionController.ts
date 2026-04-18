@@ -1,8 +1,9 @@
-const multer = require('multer');
-const path = require('path');
-const crypto = require('crypto');
-const fs = require('fs');
-const ledgerModel = require('../models/ledgerModel');
+import { Request, Response, NextFunction } from 'express';
+import multer from 'multer';
+import path from 'path';
+import crypto from 'crypto';
+import fs from 'fs';
+import ledgerModel from '../models/ledgerModel';
 
 // Resolve host-mapped staging directory
 const STAGING_DIR = path.resolve(__dirname, '../../../staging');
@@ -13,10 +14,10 @@ if (!fs.existsSync(STAGING_DIR)) {
 // Memory storage to hash the file before writing to disk (preventing double writes if duplicate)
 // Wait, if it's large files, memory storage is bad. Let's use diskStorage and hash after, or stream it.
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
+  destination: (req: Request | any, file, cb) => {
     cb(null, STAGING_DIR);
   },
-  filename: (req, file, cb) => {
+  filename: (req: Request | any, file, cb) => {
     // Generate temporary UUID for staging naming
     const tempId = crypto.randomUUID();
     cb(null, tempId + path.extname(file.originalname));
@@ -32,7 +33,7 @@ const ingestionController = {
   // Expose the multer middleware
   uploadMiddleware: upload.single('file'),
 
-  handleLocalUpload: async (req, res) => {
+  handleLocalUpload: async (req: Request | any, res: Response | any) => {
     try {
       if (!req.file) {
         return res.status(400).json({ error: 'No file uploaded' });
@@ -49,10 +50,10 @@ const ingestionController = {
 
       // 2. Check Ledger for Duplicates
       const existing = ledgerModel.checkExistsByReference(fileHash);
-      if (existing && existing.status === 'COMPLETED') {
+      if (existing && existing.status !== 'FAILED') {
         // Safe to delete from staging immediately
         fs.unlinkSync(filePath);
-        return res.status(409).json({ error: 'Duplicate file detected via hash. Ignored.' });
+        return res.status(409).json({ error: `Duplicate file detected via hash. File is currently in ${existing.status} state.` });
       }
 
       // 3. Register PENDING task in Ledger
@@ -80,7 +81,7 @@ const ingestionController = {
     }
   },
 
-  getLedger: (req, res) => {
+  getLedger: (req: Request | any, res: Response | any) => {
     try {
       const jobs = ledgerModel.getRecentJobs(50);
       res.json(jobs);
@@ -90,4 +91,4 @@ const ingestionController = {
   }
 };
 
-module.exports = ingestionController;
+export default ingestionController;

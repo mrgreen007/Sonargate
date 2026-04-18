@@ -1,6 +1,6 @@
-const express = require('express');
-const authController = require('../controllers/authController');
-const { requireAuth } = require('../middleware/authMiddleware');
+import express from 'express';
+import authController from '../controllers/authController';
+import { requireAuth } from '../middleware/authMiddleware';
 
 const router = express.Router();
 
@@ -13,4 +13,4 @@ router.post('/logout', authController.logout);
 // Protected routes
 router.get('/me', requireAuth, authController.me);
 
-module.exports = router;
+export default router;

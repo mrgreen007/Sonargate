@@ -1,4 +1,4 @@
-const db = require('./db');
+import db from './db';
 
 const initDatabase = () => {
   // Execute table creations in a single transaction for safety
@@ -48,7 +48,7 @@ const initDatabase = () => {
     `);
 
     // Seed default settings if empty
-    const checkSettings = db.prepare("SELECT COUNT(*) as count FROM system_settings").get();
+    const checkSettings = db.prepare("SELECT COUNT(*) as count FROM system_settings").get() as any;
     if (checkSettings.count === 0) {
       const stmt = db.prepare("INSERT INTO system_settings (key, value) VALUES (?, ?)");
       stmt.run('output_template', '/library/{{artist}}/{{album}}/{{track}} - {{title}}.flac');
@@ -60,6 +60,6 @@ const initDatabase = () => {
   runInit();
 };
 
-module.exports = {
+export { 
   initDatabase
-};
+ };

@@ -1,6 +1,6 @@
-const express = require('express');
-const ingestionController = require('../controllers/ingestionController');
-const { requireAuth } = require('../middleware/authMiddleware');
+import express from 'express';
+import ingestionController from '../controllers/ingestionController';
+import { requireAuth } from '../middleware/authMiddleware';
 
 const router = express.Router();
 
@@ -12,4 +12,4 @@ router.post('/local', ingestionController.uploadMiddleware, ingestionController.
 // View ledger
 router.get('/ledger', ingestionController.getLedger);
 
-module.exports = router;
+export default router;
