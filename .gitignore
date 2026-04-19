@@ -45,3 +45,6 @@ yarn-error.log*
 
 # Test Media
 test_media/
+
+# TypeScript Build Artifacts
+*.tsbuildinfo

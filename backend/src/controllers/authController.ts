@@ -3,7 +3,12 @@ import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import userModel from '../models/userModel';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'sonargate-unsafe-default-secret-please-change';
+const JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('FATAL: JWT_SECRET environment variable is not set in production mode.');
+  }
+}
 
 const authController = {
   // Check if the system has 0 users (triggers React First-Run Setup)
@@ -60,7 +65,7 @@ const authController = {
       // Generate JWT
       const token = jwt.sign(
         { id: user.id, username: user.username, role: user.role },
-        JWT_SECRET,
+        JWT_SECRET!,
         { expiresIn: '7d' }
       );
 

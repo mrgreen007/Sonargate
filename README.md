@@ -59,25 +59,35 @@ graph TD
 The recommended way to deploy Sonargate is via Docker Compose.
 
 ### 1. Requirements
-*   **Docker** and **Docker Compose**
-*   **Telegram API Credentials**: Get your `API_ID` and `API_HASH` from [my.telegram.org](https://my.telegram.org).
+*   **Docker** and **Docker Compose** (for production deployment)
+*   **Node.js 22.x LTS** (for development and manual builds)
 
-### 2. Deployment
+### 2. Environment Setup
+Sonargate requires a few environment variables for security.
+1.  Copy the example template:
+    ```bash
+    cp .env.example .env
+    ```
+2.  Open `.env` and provide a secure `JWT_SECRET`.
+    *   *Note: Telegram `API_ID` and `API_HASH` are handled via the Web UI after first-run setup.*
+
+### 3. Deployment (Docker)
 Create a `docker-compose.yml`:
 
 ```yaml
 services:
   sonargate:
-    image: mrgreen007/sonargate:latest
+    image: ghcr.io/mrgreen007/sonargate:latest
     container_name: sonargate
     ports:
       - "3000:3000"
     volumes:
-      - ./data:/app/data        # Database & Sessions
-      - ./staging:/app/staging  # Temporary processing
-      - ./library:/library      # Final organized media
+      - ./data:/app/data
+      - ./staging:/app/staging
+      - ./library:/library
     environment:
       - NODE_ENV=production
+      - JWT_SECRET=your_secure_secret_here
     restart: unless-stopped
 ```
 
@@ -86,7 +96,7 @@ Run the stack:
 docker-compose up -d
 ```
 
-### 3. First-Run Setup
+### 4. First-Run Setup
 1.  Navigate to `http://localhost:3000`.
 2.  Create your **Admin Account** via the bootstrapping screen.
 3.  Log in and head to **Settings** to configure your Telegram API credentials.
@@ -118,17 +128,15 @@ Start both frontend (Vite) and backend (Nodemon) concurrently from the root:
 ```bash
 npm run dev
 ```
-*   **Frontend**: http://localhost:5173
-*   **Backend**: http://localhost:3000
 
 #### 3. Production Build
 To generate a production-ready bundle:
 ```bash
-# Build both workspaces (backend and frontend)
+# 1. Build workspaces
 npm run build
 
-# Start the unified production server
-npm run start -w backend
+# 2. Start the unified production server (Ensure JWT_SECRET is in .env)
+npm run start
 ```
 
 ---

@@ -1,5 +1,5 @@
 # Stage 1: Frontend Build
-FROM node:20-alpine AS frontend-builder
+FROM node:22-alpine AS frontend-builder
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
 RUN npm ci
@@ -7,7 +7,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # Stage 2: Backend Build
-FROM node:20-slim AS backend-builder
+FROM node:22-slim AS backend-builder
 WORKDIR /app/backend
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
@@ -20,7 +20,7 @@ COPY backend/ ./
 RUN npm run build
 
 # Stage 3: Runtime
-FROM node:20-slim AS runtime
+FROM node:22-slim AS runtime
 
 LABEL org.opencontainers.image.title="Sonargate"
 LABEL org.opencontainers.image.description="Automated audio ingestion gateway"
