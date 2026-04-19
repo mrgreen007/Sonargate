@@ -4,6 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import ledgerModel from '../models/ledgerModel';
 import settingsModel from '../models/settingsModel';
+import * as mm from 'music-metadata';
 
 // Configurable Queue Concurrency
 const QUEUE_CONCURRENCY = 1;
@@ -28,7 +29,6 @@ const worker = async (task: IngestionTask): Promise<void> => {
     // 1. Validate and Parse Metadata
     let metadata;
     try {
-      const mm = await import('music-metadata');
       metadata = await mm.parseFile(filePath, { duration: true });
     } catch (parseError) {
       throw new Error(`File validation failed: ${(parseError as Error).message}`);

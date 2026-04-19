@@ -1,1 +1,158 @@
-# Sonargate
+# 🛰️ Sonargate
+
+**Sonargate** is a lightweight, self-hosted, monolithic audio ingestion gateway designed for high-fidelity media collectors. It automates the complex pipeline of discovering, validating, and organizing high-quality audio (FLAC) from Telegram channels and local uploads into a structured library optimized for streaming servers like **Navidrome**, **Airsonic**, or **Plex**.
+
+---
+
+## 🌟 Key Features
+
+*   **⚡ High-Performance MTProto Ingestion**: Leverages `GramJS` to bypass standard Telegram Bot API limits (20MB), allowing direct chunked downloads of multi-gigabyte files.
+*   **📂 Automated Library Organization**: Automatically parses FLAC tags to build a structured folder hierarchy: `/library/{Artist}/{Album}/{Track} - {Title}.flac`.
+*   **🛡️ Multi-Tier Deduplication**: 
+    *   **Tier 1**: Telegram Message ID tracking to prevent re-scanning.
+    *   **Tier 2**: SHA-256 Content Hashing to detect identical files across different sources.
+*   **🛠️ Interactive Management**: 
+    *   **Dashboard**: Real-time activity stream and ingestion ledger.
+    *   **In-app Tag Editor**: Fix missing metadata directly via a modern, glassmorphic UI.
+    *   **Self-Healing Ledger**: Automatically cleans up "ghost" records if files are manually deleted from the library.
+*   **📤 Local Web Uploads**: Intuitive drag-and-drop zone for manual library additions.
+*   **🔒 Hardened Security**: JWT-based authentication with `HttpOnly` cookies and a secure first-run bootstrapping flow.
+
+---
+
+## 🏗️ Technical Architecture
+
+Sonargate is designed as an **event-driven monolith** to minimize infrastructure overhead.
+
+```mermaid
+graph TD
+    subgraph "External Sources"
+        TG[Telegram Channels]
+        LUP[Local Web Uploads]
+    end
+
+    subgraph "Sonargate Monolith"
+        E[Express.js API]
+        GS[GramJS Listener]
+        Q[FastQ Processing Queue]
+        D[SQLite Database]
+    end
+
+    subgraph "Host Filesystem"
+        S[Staging Area]
+        Lib[Organized Library]
+    end
+
+    TG -->|MTProto| GS
+    LUP -->|Multipart| E
+    GS -->|Download| S
+    E -->|Upload| S
+    S --> Q
+    Q -->|Metadata & Hash| D
+    Q -->|Validate & Move| Lib
+```
+
+---
+
+## 🚀 Quick Start (Docker)
+
+The recommended way to deploy Sonargate is via Docker Compose.
+
+### 1. Requirements
+*   **Docker** and **Docker Compose**
+*   **Telegram API Credentials**: Get your `API_ID` and `API_HASH` from [my.telegram.org](https://my.telegram.org).
+
+### 2. Deployment
+Create a `docker-compose.yml`:
+
+```yaml
+services:
+  sonargate:
+    image: mrgreen007/sonargate:latest
+    container_name: sonargate
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/app/data        # Database & Sessions
+      - ./staging:/app/staging  # Temporary processing
+      - ./library:/library      # Final organized media
+    environment:
+      - NODE_ENV=production
+    restart: unless-stopped
+```
+
+Run the stack:
+```bash
+docker-compose up -d
+```
+
+### 3. First-Run Setup
+1.  Navigate to `http://localhost:3000`.
+2.  Create your **Admin Account** via the bootstrapping screen.
+3.  Log in and head to **Settings** to configure your Telegram API credentials.
+4.  Authenticate via the **Telegram Integration** card (requires OTP).
+
+---
+
+## 📂 Volume Structure
+
+| Volume | Description | Recommended Mount |
+| :--- | :--- | :--- |
+| `/app/data` | Stores SQLite database and persistent Telegram sessions. | Local SSD |
+| `/app/staging` | Temporary space where files are validated before being moved. | Local SSD |
+| `/library` | The final organized output. | Large HDD / NAS / Media Share |
+
+---
+
+### Development Setup
+If you wish to contribute or build from source:
+
+#### 1. Installation
+```bash
+# Install root and workspace dependencies
+npm install
+npm install --prefix backend
+npm install --prefix frontend
+```
+
+#### 2. Development Mode (HMR)
+To start both the frontend (Vite) and backend (Nodemon) with Hot Module Replacement:
+```bash
+npm run dev
+```
+*   **Frontend**: http://localhost:5173
+*   **Backend**: http://localhost:3000
+*   *Note: In development, the frontend is configured to proxy API requests to the backend.*
+
+#### 3. Production Build (Manual)
+To simulate the optimized production environment locally:
+```bash
+# Build both components
+npm run build --prefix frontend
+npm run build --prefix backend
+
+# Start the production gateway
+cd backend
+$env:NODE_ENV="production"; npm start
+```
+
+
+---
+
+## 🗺️ Roadmap
+- [ ] **Multi-user access**: Granular permissions for different librarians.
+- [ ] **Stop Sync Button**: Allow aborting long-running historical crawls.
+- [ ] **Export Playlists**: Generate `.m3u` files from ingestion batches.
+- [ ] **AcoustID Support**: Automatic fingerprinting for files without tags.
+
+---
+
+## 📜 License
+This project is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
+
+---
+
+## 🤝 Contributing
+Contributions are welcome! Please open an issue or submit a pull request for any bugs or feature requests.
+
+Created with ❤️ by the Sonargate Team.

@@ -1,0 +1,28 @@
+# Git
+.git
+.gitignore
+
+# Dependencies
+node_modules/
+backend/node_modules/
+frontend/node_modules/
+
+# Build outputs
+backend/dist/
+frontend/dist/
+
+# Persistent data volumes
+data/
+staging/
+library/
+test_media/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Misc
+.DS_Store
+.vscode/
+.env*
+backend/scratch.*
