@@ -91,6 +91,7 @@ services:
       - ./library:/app/library
     environment:
       - NODE_ENV=production
+      - COOKIE_SECURE=false
       - JWT_SECRET=your_secure_secret_here
     restart: unless-stopped
 ```
@@ -114,7 +115,7 @@ docker-compose up -d
 | :--- | :--- | :--- |
 | `/app/data` | Stores SQLite database and persistent Telegram sessions. | Local SSD |
 | `/app/staging` | Temporary space where files are validated before being moved. | Local SSD |
-| `/library` | The final organized output. | Large HDD / NAS / Media Share |
+| `/app/library` | The final organized output. | Large HDD / NAS / Media Share |
 
 ---
 
