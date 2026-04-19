@@ -1,37 +1,42 @@
 # Stage 1: Frontend Build
 FROM node:22-alpine AS frontend-builder
-WORKDIR /app/frontend
-COPY frontend/package*.json ./
-RUN npm ci
-COPY frontend/ ./
-RUN npm run build
+WORKDIR /app
+# Copy root workspace files
+COPY package*.json ./
+COPY frontend/package*.json ./frontend/
+# Install using workspace flag
+RUN npm ci -w frontend
+# Copy source and build
+COPY frontend/ ./frontend/
+RUN npm run build -w frontend
 
 # Stage 2: Backend Build
 FROM node:22-slim AS backend-builder
-WORKDIR /app/backend
+WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     make \
     g++ \
     && rm -rf /var/lib/apt/lists/*
-COPY backend/package*.json ./
-RUN npm ci
-COPY backend/ ./
-RUN npm run build
+# Copy root workspace files
+COPY package*.json ./
+COPY backend/package*.json ./backend/
+# Install using workspace flag
+RUN npm ci -w backend
+# Copy source and build
+COPY backend/ ./backend/
+RUN npm run build -w backend
 
 # Stage 3: Runtime
 FROM node:22-slim AS runtime
-
-# Install tini for better signal handling
-RUN apt-get update && apt-get install -y --no-install-recommends tini \
-    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=3000
 
-# Copy package files for dependency install
+# Copy root workspace files
+COPY package*.json ./
 COPY backend/package*.json ./backend/
 
 # Install build tools, build native deps, then PURGE in one layer to minimize size
@@ -39,13 +44,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
     make \
     g++ \
-    && npm ci --prefix backend --omit=dev --no-audit --no-fund \
+    && npm ci -w backend --omit=dev --no-audit --no-fund \
     && npm cache clean --force \
     && apt-get purge -y python3 make g++ \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy pre-built code
+# Copy pre-built code (adjusted paths for new workspace structure)
 COPY --from=backend-builder /app/backend/dist ./backend/dist
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
