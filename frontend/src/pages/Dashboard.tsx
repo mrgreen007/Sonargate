@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchApi } from '../services/api';
 import useSWR from 'swr';
-import { LogOut, Activity, Settings as SettingsIcon, UploadCloud, FileAudio, CheckCircle, XCircle, Clock, AlertTriangle, Edit2, Trash2, Check, X } from 'lucide-react';
+import { LogOut, Activity, Settings as SettingsIcon, UploadCloud, FileAudio, CheckCircle, XCircle, Clock, AlertTriangle, Edit2, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import TelegramIntegration from '../components/TelegramIntegration';
@@ -79,6 +79,7 @@ export default function Dashboard() {
     if (status === 'FAILED') { color = 'var(--error)'; Icon = XCircle; }
     if (status === 'PENDING') { color = '#ffb34e'; Icon = Clock; }
     if (status === 'ACTION_NEEDED') { color = 'var(--primary)'; Icon = AlertTriangle; }
+    if (status === 'MISSING') { color = '#ff8c42'; Icon = AlertTriangle; }
 
     return (
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color, fontSize: '0.85rem', fontWeight: 600 }}>

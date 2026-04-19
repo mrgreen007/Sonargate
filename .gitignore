@@ -15,9 +15,13 @@ data/
 staging/
 library/
 
-# Frontend Build Output
+# Build Output
+backend/dist/
 frontend/dist/
 frontend/build/
+
+# Scratch/Debug Files
+backend/scratch.*
 
 # Logs
 logs/

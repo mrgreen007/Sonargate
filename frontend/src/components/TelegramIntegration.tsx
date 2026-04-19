@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { fetchApi } from '../services/api';
 import toast from 'react-hot-toast';
-import { Send, CheckCircle, ShieldAlert, Plus, Trash2, Edit3, Check, X, DownloadCloud } from 'lucide-react';
+import { Send, ShieldAlert, Plus, Trash2, Edit3, Check, X, DownloadCloud } from 'lucide-react';
 
 export default function TelegramIntegration() {
   const [status, setStatus] = useState<any>({ active: false, api_id: '', active_channels: '[]' });
