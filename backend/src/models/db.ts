@@ -2,13 +2,15 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
 
-// Ensure the data directory exists
-const dataDir = path.join(__dirname, '../../..', 'data');
+// Data directory — absolute by default, overridable via environment.
+// In Docker this resolves to the volume-mounted /app/data.
+// In development, DATABASE_PATH or DATA_DIR can point elsewhere.
+const dataDir = process.env.DATA_DIR || path.resolve(__dirname, '../../..', 'data');
 if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
 
-// Database path resolves to the host-mapped /data directory
+// Database file path — can also be overridden independently
 const dbPath = process.env.DATABASE_PATH || path.join(dataDir, 'sonargate.sqlite');
 
 const db = new Database(dbPath, { 

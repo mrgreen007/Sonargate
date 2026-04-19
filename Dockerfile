@@ -25,12 +25,11 @@ RUN npm run build -w backend
 FROM node:22-slim AS runtime
 
 WORKDIR /app
-ENV NODE_ENV=production
-ENV PORT=3000
 
-# Install tini for signal handling and native deps support
+# Install tini for signal handling, gosu for privilege drop, and native deps support
 RUN apt-get update && apt-get install -y --no-install-recommends \
     tini \
+    gosu \
     python3 \
     make \
     g++ \
@@ -40,7 +39,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY package*.json ./
 COPY backend/package*.json ./backend/
 
-# Install only production dependencies for the backend
+# Install only production dependencies for the backend, then strip build tools
 RUN npm ci -w backend --omit=dev --no-audit --no-fund \
     && npm cache clean --force \
     && apt-get purge -y python3 make g++ \
@@ -51,16 +50,17 @@ RUN npm ci -w backend --omit=dev --no-audit --no-fund \
 COPY --from=backend-builder /app/backend/dist ./backend/dist
 COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
-# Define volumes and set permissions
-RUN mkdir -p data staging library && chown -R node:node /app
+# Copy and set up the runtime entrypoint script
+COPY docker-entrypoint.sh /usr/local/bin/
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
 VOLUME ["/app/data", "/app/staging", "/app/library"]
 
 # Healthcheck
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD node -e "fetch('http://localhost:3000/api/auth/status').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"
 
-USER node
 EXPOSE 3000
-ENTRYPOINT ["/usr/bin/tini", "--"]
 WORKDIR /app/backend
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
 CMD ["node", "dist/index.js"]

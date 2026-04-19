@@ -47,6 +47,27 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest
 
+      - name: Build image for smoke test (amd64 only)
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: sonargate:smoke-test
+          cache-from: type=gha
+
+      - name: Smoke test — verify container starts
+        run: |
+          docker run -d --name smoke \
+            -e JWT_SECRET=ci-test-secret \
+            -p 3000:3000 \
+            sonargate:smoke-test
+          # Give the app time to boot
+          sleep 5
+          # Verify the health endpoint responds
+          curl -sf http://localhost:3000/api/auth/status || (docker logs smoke && exit 1)
+          docker rm -f smoke
+
       - name: Build and push Docker image
         uses: docker/build-push-action@v5
         with:
