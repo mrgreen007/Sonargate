@@ -24,11 +24,12 @@
     "jsonwebtoken": "^9.0.3",
     "metaflac-js": "^1.0.5",
     "multer": "^2.1.1",
-    "music-metadata": "7.13.4",
+    "music-metadata": "^11.12.3",
     "sanitize-filename": "^1.6.4",
     "telegram": "^2.26.22"
   },
   "devDependencies": {
+    "@eslint/js": "^9.21.0",
     "@types/bcrypt": "^6.0.0",
     "@types/better-sqlite3": "^7.6.13",
     "@types/cookie-parser": "^1.4.10",
@@ -38,7 +39,6 @@
     "@types/multer": "^2.1.0",
     "@types/node": "^25.6.0",
     "@types/sanitize-filename": "^1.1.28",
-    "@eslint/js": "^9.21.0",
     "eslint": "^9.21.0",
     "globals": "^17.4.0",
     "nodemon": "^3.1.14",
