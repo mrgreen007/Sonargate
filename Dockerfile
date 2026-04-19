@@ -22,10 +22,6 @@ RUN npm run build
 # Stage 3: Runtime
 FROM node:22-slim AS runtime
 
-LABEL org.opencontainers.image.title="Sonargate"
-LABEL org.opencontainers.image.description="Automated audio ingestion gateway"
-LABEL org.opencontainers.image.version="1.0.0"
-
 # Install tini for better signal handling
 RUN apt-get update && apt-get install -y --no-install-recommends tini \
     && rm -rf /var/lib/apt/lists/*
@@ -63,4 +59,5 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
 USER node
 EXPOSE 3000
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["npm", "start", "--prefix", "backend"]
+WORKDIR /app/backend
+CMD ["node", "dist/index.js"]

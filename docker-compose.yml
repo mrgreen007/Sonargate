@@ -1,10 +1,7 @@
 services:
   sonargate:
-    build:
-      context: .
-      dockerfile: Dockerfile
     container_name: sonargate
-    image: sonargate:latest
+    image: ghcr.io/mrgreen007/sonargate:latest
     ports:
       - "3000:3000"
     volumes:
@@ -13,11 +10,5 @@ services:
       - ./library:/app/library
     environment:
       - NODE_ENV=production
-      - PORT=3000
+      - JWT_SECRET=your_secure_random_secret_here
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/auth/status').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s

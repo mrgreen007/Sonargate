@@ -4,7 +4,7 @@
   "main": "dist/index.js",
   "scripts": {
     "start": "cross-env NODE_ENV=production node --env-file=../.env dist/index.js",
-    "dev": "nodemon --exec tsx src/index.ts",
+    "dev": "nodemon --exec tsx --env-file=../.env src/index.ts",
     "build": "tsc",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
