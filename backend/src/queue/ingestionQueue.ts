@@ -23,7 +23,7 @@ interface IngestionTask {
 }
 
 const worker = async (task: IngestionTask): Promise<void> => {
-  const { jobId, filePath, source } = task;
+  const { jobId, filePath, source: _source } = task;
   
   try {
     // 1. Validate and Parse Metadata

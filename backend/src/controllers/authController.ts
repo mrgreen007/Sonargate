@@ -1,4 +1,4 @@
-import { Request, Response, NextFunction } from 'express';
+import { Request, Response } from 'express';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import userModel from '../models/userModel';
@@ -82,7 +82,7 @@ const authController = {
     }
   },
 
-  logout: (req: Request | any, res: Response | any) => {
+  logout: (_req: Request | any, res: Response | any) => {
     res.clearCookie('sonargate_auth');
     res.json({ message: 'Logged out' });
   },

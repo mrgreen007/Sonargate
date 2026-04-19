@@ -61,10 +61,10 @@ const initDatabase = () => {
 
     try {
       db.exec(`ALTER TABLE ledger ADD COLUMN source_channel TEXT;`);
-    } catch(e) {}
+    } catch(_e) { /* column might already exist */ }
     try {
       db.exec(`ALTER TABLE ledger ADD COLUMN content_hash TEXT;`);
-    } catch(e) {}
+    } catch(_e) { /* column might already exist */ }
   });
 
   runInit();

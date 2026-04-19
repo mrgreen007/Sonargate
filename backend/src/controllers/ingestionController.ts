@@ -1,4 +1,4 @@
-import { Request, Response, NextFunction } from 'express';
+import { Request, Response } from 'express';
 import multer from 'multer';
 import path from 'path';
 import crypto from 'crypto';
@@ -18,10 +18,10 @@ const LIBRARY_DIR = path.resolve(__dirname, '../../../library');
 // Memory storage to hash the file before writing to disk (preventing double writes if duplicate)
 // Wait, if it's large files, memory storage is bad. Let's use diskStorage and hash after, or stream it.
 const storage = multer.diskStorage({
-  destination: (req: Request | any, file, cb) => {
+  destination: (_req: Request | any, _file, cb) => {
     cb(null, STAGING_DIR);
   },
-  filename: (req: Request | any, file, cb) => {
+  filename: (_req: Request | any, file, cb) => {
     // Generate temporary UUID for staging naming
     const tempId = crypto.randomUUID();
     cb(null, tempId + path.extname(file.originalname));
@@ -123,7 +123,7 @@ const ingestionController = {
         year: metadata.common.year ? String(metadata.common.year) : '',
         genre: metadata.common.genre?.length ? metadata.common.genre[0] : ''
       });
-    } catch (err) {
+    } catch (_err) {
       return res.status(500).json({ error: 'Failed to read tags' });
     }
   },
@@ -139,7 +139,7 @@ const ingestionController = {
       }
 
       // We must dynamically import metaflac-js since it's a commonjs module usually
-      const Metaflac = (await import('metaflac-js')).default || require('metaflac-js');
+      const Metaflac = (await import('metaflac-js')).default;
       const flac = new Metaflac(filePath);
       
       // Update Tags
@@ -183,7 +183,7 @@ const ingestionController = {
       }
       
       res.json(jobs);
-    } catch (err) {
+    } catch (_err) {
       res.status(500).json({ error: 'Failed to fetch ledger' });
     }
   },
@@ -198,7 +198,7 @@ const ingestionController = {
         return res.status(404).json({ error: 'Ledger entry not found.' });
       }
 
-      let filesDeleted: string[] = [];
+      const filesDeleted: string[] = [];
 
       // Delete library file if it exists
       if (job.final_path) {
@@ -217,7 +217,7 @@ const ingestionController = {
                 dir = path.dirname(dir);
               } else { break; }
             }
-          } catch(e) {}
+          } catch(_e) { /* ignore cleanup error */ }
         }
       }
 

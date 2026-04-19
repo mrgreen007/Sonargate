@@ -1,1 +1,1 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/telegramintegration.tsx","./src/contexts/authcontext.tsx","./src/pages/dashboard.tsx","./src/pages/login.tsx","./src/pages/settings.tsx","./src/pages/setup.tsx","./src/services/api.ts"],"version":"6.0.3"}
+{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/telegramintegration.tsx","./src/contexts/authcontext.tsx","./src/pages/dashboard.tsx","./src/pages/login.tsx","./src/pages/settings.tsx","./src/pages/setup.tsx","./src/services/api.ts"],"version":"5.9.3"}

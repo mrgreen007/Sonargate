@@ -33,7 +33,7 @@ const telegramController = {
                      completedCount: ledgerModel.getCompletedCountForChannel(ch.channelId)
                  };
              });
-         } catch(e) {}
+         } catch(_e) { /* ignore parse error */ }
       }
 
       // Only return true if session string exists
@@ -55,7 +55,7 @@ const telegramController = {
       if (!config || !config.session_string) return res.status(400).json({ error: "Telegram not connected." });
       
       let activeChannels: any[] = [];
-      try { activeChannels = JSON.parse(config.active_channels || '[]'); } catch(e) {}
+      try { activeChannels = JSON.parse(config.active_channels || '[]'); } catch(_e) { /* ignore parse error */ }
 
       // Helper to enrich channels with live progress for the frontend
       const enrichChannels = (channels: any[]) => channels.map((ch: any) => ({

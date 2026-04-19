@@ -69,8 +69,6 @@ const setupListener = (client: TelegramClient) => {
         }
       }
 
-      const jobId = process.hrtime.bigint().toString() + randomBytes(4).toString('hex');
-      const tempPath = path.join(STAGING_DIR, `${jobId}.flac`);
 
       try {
         const buffer = await client.downloadMedia(message);
@@ -184,7 +182,7 @@ const telegramService = {
     if (!config || !config.active_channels) throw new Error("No active channels configured.");
     
     let activeChannels: any[] = [];
-    try { activeChannels = JSON.parse(config.active_channels); } catch {}
+    try { activeChannels = JSON.parse(config.active_channels); } catch { /* ignore parse error */ }
     
     const channelConfig = activeChannels.find(ch => ch.channelId?.toString() === channelId.toString());
     if (!channelConfig) throw new Error("Channel not in whitelist.");
@@ -241,7 +239,7 @@ const telegramService = {
             try {
                const entity = await permanentClient.getEntity(parsedId as any);
                inputPeer = await permanentClient.getInputEntity(entity);
-            } catch(e) {
+            } catch(_e) {
                throw new Error(`Cannot resolve peer for channel ${channelId}. Try removing and re-adding.`);
             }
         }

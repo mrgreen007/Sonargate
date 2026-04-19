@@ -108,33 +108,38 @@ docker-compose up -d
 If you wish to contribute or build from source:
 
 #### 1. Installation
+Sonargate uses **npm workspaces**. You only need to run install at the root:
 ```bash
-# Install root and workspace dependencies
 npm install
-npm install --prefix backend
-npm install --prefix frontend
 ```
 
-#### 2. Development Mode (HMR)
-To start both the frontend (Vite) and backend (Nodemon) with Hot Module Replacement:
+#### 2. Development Mode
+Start both frontend (Vite) and backend (Nodemon) concurrently from the root:
 ```bash
 npm run dev
 ```
 *   **Frontend**: http://localhost:5173
 *   **Backend**: http://localhost:3000
-*   *Note: In development, the frontend is configured to proxy API requests to the backend.*
 
-#### 3. Production Build (Manual)
-To simulate the optimized production environment locally:
+#### 3. Production Build
+To generate a production-ready bundle:
 ```bash
-# Build both components
-npm run build --prefix frontend
-npm run build --prefix backend
+# Build both workspaces (backend and frontend)
+npm run build
 
-# Start the production gateway
-cd backend
-$env:NODE_ENV="production"; npm start
+# Start the unified production server
+npm run start -w backend
 ```
+
+---
+
+## 🛠️ CI/CD & Quality Control
+
+Sonargate implements a strict quality-first CI/CD pipeline using **GitHub Actions**:
+- **Continuous Integration (`ci.yml`)**: Automatically triggers on pull requests to `main`. It enforces strict linting (`--max-warnings 0`), type checking, and production builds across the entire workspace.
+- **Continuous Deployment (`docker-publish.yml`)**: Automatically builds and pushes a multi-stage Docker image to the **GitHub Container Registry (GHCR)** whenever a new version tag (e.g., `v1.0.0`) is pushed.
+
+---
 
 
 ---
