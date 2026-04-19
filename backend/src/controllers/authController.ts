@@ -70,9 +70,12 @@ const authController = {
       );
 
       // Set cookie configuration (HttpOnly for security)
+      const isProduction = process.env.NODE_ENV === 'production';
+      const cookieSecure = process.env.COOKIE_SECURE === 'true' || (isProduction && process.env.COOKIE_SECURE !== 'false');
+
       res.cookie('sonargate_auth', token, {
         httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
+        secure: cookieSecure,
         sameSite: 'strict',
         maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
       });

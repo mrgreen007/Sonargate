@@ -10,5 +10,6 @@ services:
       - ./library:/app/library
     environment:
       - NODE_ENV=production
+      - COOKIE_SECURE=false
       - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET before starting. Run: export JWT_SECRET=$(openssl rand -base64 32)}
     restart: unless-stopped
