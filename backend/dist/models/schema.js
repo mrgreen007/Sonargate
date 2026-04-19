@@ -23,7 +23,9 @@ const initDatabase = () => {
       CREATE TABLE IF NOT EXISTS ledger (
         id TEXT PRIMARY KEY,
         source_type TEXT NOT NULL, -- 'TELEGRAM' | 'LOCAL'
-        source_reference TEXT NOT NULL, -- Message ID or File Hash
+        source_reference TEXT NOT NULL, -- Message ID (tg_123) or identifier
+        content_hash TEXT, -- SHA-256 hash of file content for cross-source dedup
+        source_channel TEXT, -- New Tracker
         original_filename TEXT NOT NULL,
         final_path TEXT,
         status TEXT NOT NULL DEFAULT 'PENDING', -- 'PENDING' | 'COMPLETED' | 'FAILED' | 'ACTION_NEEDED'
@@ -37,7 +39,8 @@ const initDatabase = () => {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         api_id TEXT NOT NULL,
         api_hash TEXT NOT NULL,
-        active_channels TEXT -- Stored as JSON string
+        active_channels TEXT, -- Stored as JSON string
+        session_string TEXT
       )
     `);
         // 4. System Settings (Config/Rules)
@@ -55,6 +58,14 @@ const initDatabase = () => {
             stmt.run('missing_tag_action', 'manual');
             stmt.run('validation_mode', 'strict');
         }
+        try {
+            db_1.default.exec(`ALTER TABLE ledger ADD COLUMN source_channel TEXT;`);
+        }
+        catch (e) { }
+        try {
+            db_1.default.exec(`ALTER TABLE ledger ADD COLUMN content_hash TEXT;`);
+        }
+        catch (e) { }
     });
     runInit();
 };

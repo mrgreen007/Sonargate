@@ -188,10 +188,69 @@ const ingestionController = {
     getLedger: (req, res) => {
         try {
             const jobs = ledgerModel_1.default.getRecentJobs(50);
+            // Verify COMPLETED entries still have files on disk
+            for (const job of jobs) {
+                if (job.status === 'COMPLETED' && job.final_path) {
+                    const absolutePath = path_1.default.join(LIBRARY_DIR, job.final_path.replace('/library/', ''));
+                    if (!fs_1.default.existsSync(absolutePath)) {
+                        ledgerModel_1.default.updateJobStatus(job.id, 'MISSING', job.final_path, 'File deleted from library');
+                        job.status = 'MISSING';
+                        job.error_reason = 'File deleted from library';
+                    }
+                }
+            }
             res.json(jobs);
         }
         catch (err) {
             res.status(500).json({ error: 'Failed to fetch ledger' });
+        }
+    },
+    deleteLedgerEntry: (req, res) => {
+        try {
+            const { id } = req.params;
+            // Look up the entry first to find associated files
+            const job = ledgerModel_1.default.getRecentJobs(1000).find((j) => j.id === id);
+            if (!job) {
+                return res.status(404).json({ error: 'Ledger entry not found.' });
+            }
+            let filesDeleted = [];
+            // Delete library file if it exists
+            if (job.final_path) {
+                const libPath = path_1.default.join(LIBRARY_DIR, job.final_path.replace('/library/', ''));
+                if (fs_1.default.existsSync(libPath)) {
+                    fs_1.default.unlinkSync(libPath);
+                    filesDeleted.push('library');
+                    // Clean up empty parent directories
+                    try {
+                        let dir = path_1.default.dirname(libPath);
+                        while (dir !== LIBRARY_DIR) {
+                            const contents = fs_1.default.readdirSync(dir);
+                            if (contents.length === 0) {
+                                fs_1.default.rmdirSync(dir);
+                                dir = path_1.default.dirname(dir);
+                            }
+                            else {
+                                break;
+                            }
+                        }
+                    }
+                    catch (e) { }
+                }
+            }
+            // Delete staging file if it exists
+            const stagingPath = path_1.default.join(STAGING_DIR, `${id}.flac`);
+            if (fs_1.default.existsSync(stagingPath)) {
+                fs_1.default.unlinkSync(stagingPath);
+                filesDeleted.push('staging');
+            }
+            // Delete the ledger entry
+            ledgerModel_1.default.deleteJob(id);
+            res.json({
+                message: `Entry deleted.${filesDeleted.length > 0 ? ` Removed files from: ${filesDeleted.join(', ')}` : ''}`
+            });
+        }
+        catch (err) {
+            res.status(500).json({ error: 'Failed to delete entry: ' + err.message });
         }
     }
 };

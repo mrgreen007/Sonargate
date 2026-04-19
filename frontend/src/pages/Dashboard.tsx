@@ -2,9 +2,10 @@ import { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchApi } from '../services/api';
 import useSWR from 'swr';
-import { LogOut, Activity, Settings as SettingsIcon, UploadCloud, FileAudio, CheckCircle, XCircle, Clock, AlertTriangle, Edit2 } from 'lucide-react';
+import { LogOut, Activity, Settings as SettingsIcon, UploadCloud, FileAudio, CheckCircle, XCircle, Clock, AlertTriangle, Edit2, Trash2, Check, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
+import TelegramIntegration from '../components/TelegramIntegration';
 
 const fetcher = (url: string) => fetchApi(url);
 
@@ -13,6 +14,7 @@ export default function Dashboard() {
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [editingJob, setEditingJob] = useState<string | null>(null);
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Poll ledger every 2 seconds
@@ -113,58 +115,64 @@ export default function Dashboard() {
       
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '32px' }}>
         {/* Local Ingestion Dropzone */}
-        <div 
-          className="glass-panel" 
-          onDragEnter={handleDrag}
-          onDragLeave={handleDrag}
-          onDragOver={handleDrag}
-          onDrop={handleDrop}
-          style={{ 
-            display: 'flex', 
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            minHeight: '300px',
-            border: isDragging ? '2px dashed var(--primary)' : '1px solid var(--glass-border)',
-            background: isDragging ? 'rgba(78, 142, 255, 0.1)' : 'var(--glass-bg)',
-            transition: 'all 0.3s ease',
-            cursor: 'pointer'
-          }}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <input 
-            type="file" 
-            ref={fileInputRef} 
-            onChange={handleFileSelect} 
-            accept=".flac" 
-            style={{ display: 'none' }} 
-          />
-          <UploadCloud size={48} color={isDragging ? 'var(--primary)' : 'var(--text-muted)'} style={{ marginBottom: '16px' }} />
-          <h3 style={{ margin: '0 0 8px 0' }}>{uploading ? 'Uploading...' : 'Upload Local Media'}</h3>
-          <p style={{ color: 'var(--text-muted)', textAlign: 'center', fontSize: '0.9rem' }}>
-            {uploading ? 'Transferring file to /staging volume...' : 'Drag & drop a .flac file or click to browse'}
-          </p>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
+          <div 
+            className="glass-panel" 
+            onDragEnter={handleDrag}
+            onDragLeave={handleDrag}
+            onDragOver={handleDrag}
+            onDrop={handleDrop}
+            style={{ 
+              display: 'flex', 
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              minHeight: '300px',
+              border: isDragging ? '2px dashed var(--primary)' : '1px solid var(--glass-border)',
+              background: isDragging ? 'rgba(78, 142, 255, 0.1)' : 'var(--glass-bg)',
+              transition: 'all 0.3s ease',
+              cursor: 'pointer'
+            }}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <input 
+              type="file" 
+              ref={fileInputRef} 
+              onChange={handleFileSelect} 
+              accept=".flac" 
+              style={{ display: 'none' }} 
+            />
+            <UploadCloud size={48} color={isDragging ? 'var(--primary)' : 'var(--text-muted)'} style={{ marginBottom: '16px' }} />
+            <h3 style={{ margin: '0 0 8px 0' }}>{uploading ? 'Uploading...' : 'Upload Local Media'}</h3>
+            <p style={{ color: 'var(--text-muted)', textAlign: 'center', fontSize: '0.9rem' }}>
+              {uploading ? 'Transferring file to /staging volume...' : 'Drag & drop a .flac file or click to browse'}
+            </p>
+          </div>
+
+          {/* --- Integrations Pane --- */}
+          <TelegramIntegration />
         </div>
 
         {/* Live Ledger Activity */}
-        <div className="glass-panel" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-          <div style={{ paddingBottom: '16px', borderBottom: '1px solid var(--glass-border)', marginBottom: '16px' }}>
+        <div className="glass-panel" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column', maxHeight: '600px' }}>
+          <div style={{ paddingBottom: '16px', borderBottom: '1px solid var(--glass-border)', marginBottom: '16px', flexShrink: 0 }}>
             <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}><FileAudio size={20} /> Real-Time Ingestion Ledger</h3>
           </div>
           
-          <div style={{ flex: 1, overflowY: 'auto' }}>
+          <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
             {!ledger ? (
               <p style={{ color: 'var(--text-muted)' }}>Loading queue...</p>
             ) : ledger.length === 0 ? (
               <p style={{ color: 'var(--text-muted)' }}>No ingestion jobs recorded yet.</p>
             ) : (
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem' }}>
-                <thead>
+                <thead style={{ position: 'sticky', top: 0, background: 'var(--bg-main)', zIndex: 1 }}>
                   <tr style={{ color: 'var(--text-muted)', textAlign: 'left', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
                     <th style={{ padding: '12px 8px' }}>Source</th>
                     <th style={{ padding: '12px 8px' }}>Filename</th>
                     <th style={{ padding: '12px 8px' }}>Status</th>
                     <th style={{ padding: '12px 8px' }}>Destination</th>
+                    <th style={{ padding: '12px 8px', width: '50px' }}></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -196,6 +204,15 @@ export default function Dashboard() {
                          ) : 
                          (job.final_path || '/staging/...')}
                       </td>
+                      <td style={{ padding: '12px 8px' }}>
+                        <button 
+                          title="Delete entry & files"
+                          onClick={() => setConfirmingDeleteId(job.id)}
+                          style={{ background: 'rgba(255,78,78,0.08)', border: '1px solid rgba(255,78,78,0.15)', cursor: 'pointer', padding: '5px', borderRadius: '4px', display: 'flex', alignItems: 'center' }}
+                        >
+                          <Trash2 size={14} color="var(--error)" />
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -213,6 +230,57 @@ export default function Dashboard() {
           onSaved={() => mutate()} 
         />
       )}
+
+      {confirmingDeleteId && (() => {
+        const job = ledger?.find((j: any) => j.id === confirmingDeleteId);
+        return (
+          <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }} onClick={() => setConfirmingDeleteId(null)}>
+            <div className="glass-panel" style={{ maxWidth: '420px', width: '90%', padding: '28px' }} onClick={e => e.stopPropagation()}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
+                <div style={{ background: 'rgba(255,78,78,0.15)', padding: '10px', borderRadius: '10px' }}>
+                  <Trash2 size={22} color="var(--error)" />
+                </div>
+                <h3 style={{ margin: 0, fontSize: '1.1rem' }}>Delete Entry</h3>
+              </div>
+              
+              <p style={{ color: 'var(--text-muted)', margin: '0 0 8px 0', fontSize: '0.9rem' }}>
+                This will permanently delete the ledger entry and any associated files from staging and library.
+              </p>
+              {job && (
+                <div style={{ background: 'rgba(255,255,255,0.04)', padding: '10px 12px', borderRadius: '6px', marginBottom: '20px', fontSize: '0.85rem' }}>
+                  <div style={{ color: 'var(--text-muted)', marginBottom: '4px' }}>File</div>
+                  <div style={{ fontWeight: 600 }}>{job.original_filename}</div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+                <button 
+                  onClick={() => setConfirmingDeleteId(null)}
+                  style={{ padding: '8px 20px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.05)', color: 'var(--text-main)', cursor: 'pointer', fontSize: '0.85rem' }}
+                >
+                  Cancel
+                </button>
+                <button 
+                  onClick={async () => {
+                    try {
+                      const res = await fetchApi(`/ingest/ledger/${confirmingDeleteId}`, { method: 'DELETE' });
+                      toast.success(res.message);
+                      mutate();
+                    } catch(err: any) {
+                      toast.error(err.message || 'Delete failed');
+                    } finally {
+                      setConfirmingDeleteId(null);
+                    }
+                  }}
+                  style={{ padding: '8px 20px', borderRadius: '8px', border: 'none', background: 'var(--error)', color: 'white', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600 }}
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </>
   );
 }

@@ -6,9 +6,11 @@ import { initDatabase } from './models/schema';
 import authRoutes from './routes/authRoutes';
 import settingsRoutes from './routes/settingsRoutes';
 import ingestionRoutes from './routes/ingestionRoutes';
+import telegramRoutes from './routes/telegramRoutes';
 import fs from 'fs';
 import ledgerModel from './models/ledgerModel';
 import ingestionQueue from './queue/ingestionQueue';
+import telegramService from './services/telegramService';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -46,6 +48,7 @@ if (pending && pending.length > 0) {
 app.use('/api/auth', authRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/ingest', ingestionRoutes);
+app.use('/api/telegram', telegramRoutes);
 
 // If in production, statically serve the built Vite frontend
 if (process.env.NODE_ENV === 'production') {
@@ -62,6 +65,9 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 // Start Server
-app.listen(PORT, () => {
-  console.log(`Sonargate Backend listening on port ${PORT}`);
-});
+(async () => {
+  await telegramService.bootListener();
+  app.listen(PORT, () => {
+    console.log(`Sonargate Backend listening on port ${PORT}`);
+  });
+})();

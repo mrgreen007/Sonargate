@@ -169,9 +169,73 @@ const ingestionController = {
   getLedger: (req: Request | any, res: Response | any) => {
     try {
       const jobs = ledgerModel.getRecentJobs(50);
+      
+      // Verify COMPLETED entries still have files on disk
+      for (const job of jobs as any[]) {
+        if (job.status === 'COMPLETED' && job.final_path) {
+          const absolutePath = path.join(LIBRARY_DIR, job.final_path.replace('/library/', ''));
+          if (!fs.existsSync(absolutePath)) {
+            ledgerModel.updateJobStatus(job.id, 'MISSING', job.final_path, 'File deleted from library');
+            job.status = 'MISSING';
+            job.error_reason = 'File deleted from library';
+          }
+        }
+      }
+      
       res.json(jobs);
     } catch (err) {
       res.status(500).json({ error: 'Failed to fetch ledger' });
+    }
+  },
+
+  deleteLedgerEntry: (req: Request | any, res: Response | any) => {
+    try {
+      const { id } = req.params;
+      
+      // Look up the entry first to find associated files
+      const job = ledgerModel.getRecentJobs(1000).find((j: any) => j.id === id) as any;
+      if (!job) {
+        return res.status(404).json({ error: 'Ledger entry not found.' });
+      }
+
+      let filesDeleted: string[] = [];
+
+      // Delete library file if it exists
+      if (job.final_path) {
+        const libPath = path.join(LIBRARY_DIR, job.final_path.replace('/library/', ''));
+        if (fs.existsSync(libPath)) {
+          fs.unlinkSync(libPath);
+          filesDeleted.push('library');
+          
+          // Clean up empty parent directories
+          try {
+            let dir = path.dirname(libPath);
+            while (dir !== LIBRARY_DIR) {
+              const contents = fs.readdirSync(dir);
+              if (contents.length === 0) {
+                fs.rmdirSync(dir);
+                dir = path.dirname(dir);
+              } else { break; }
+            }
+          } catch(e) {}
+        }
+      }
+
+      // Delete staging file if it exists
+      const stagingPath = path.join(STAGING_DIR, `${id}.flac`);
+      if (fs.existsSync(stagingPath)) {
+        fs.unlinkSync(stagingPath);
+        filesDeleted.push('staging');
+      }
+
+      // Delete the ledger entry
+      ledgerModel.deleteJob(id);
+
+      res.json({ 
+        message: `Entry deleted.${filesDeleted.length > 0 ? ` Removed files from: ${filesDeleted.join(', ')}` : ''}` 
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: 'Failed to delete entry: ' + err.message });
     }
   }
 };

@@ -11,9 +11,11 @@ const schema_1 = require("./models/schema");
 const authRoutes_1 = __importDefault(require("./routes/authRoutes"));
 const settingsRoutes_1 = __importDefault(require("./routes/settingsRoutes"));
 const ingestionRoutes_1 = __importDefault(require("./routes/ingestionRoutes"));
+const telegramRoutes_1 = __importDefault(require("./routes/telegramRoutes"));
 const fs_1 = __importDefault(require("fs"));
 const ledgerModel_1 = __importDefault(require("./models/ledgerModel"));
 const ingestionQueue_1 = __importDefault(require("./queue/ingestionQueue"));
+const telegramService_1 = __importDefault(require("./services/telegramService"));
 const app = (0, express_1.default)();
 const PORT = process.env.PORT || 3000;
 // Middleware
@@ -47,6 +49,7 @@ if (pending && pending.length > 0) {
 app.use('/api/auth', authRoutes_1.default);
 app.use('/api/settings', settingsRoutes_1.default);
 app.use('/api/ingest', ingestionRoutes_1.default);
+app.use('/api/telegram', telegramRoutes_1.default);
 // If in production, statically serve the built Vite frontend
 if (process.env.NODE_ENV === 'production') {
     console.log('[Init] Production mode detected. Serving static frontend assets.');
@@ -61,6 +64,9 @@ else {
     console.log('[Init] Development mode detected. Run Vite server on :5173 separately.');
 }
 // Start Server
-app.listen(PORT, () => {
-    console.log(`Sonargate Backend listening on port ${PORT}`);
-});
+(async () => {
+    await telegramService_1.default.bootListener();
+    app.listen(PORT, () => {
+        console.log(`Sonargate Backend listening on port ${PORT}`);
+    });
+})();

@@ -15,4 +15,6 @@ router.get('/ledger', ingestionController_1.default.getLedger);
 // Tag Editing
 router.get('/:id/tags', ingestionController_1.default.getTags);
 router.put('/:id/tags', ingestionController_1.default.updateTags);
+// Delete ledger entry + associated files
+router.delete('/ledger/:id', ingestionController_1.default.deleteLedgerEntry);
 exports.default = router;
