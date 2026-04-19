@@ -16,7 +16,8 @@
     *   **In-app Tag Editor**: Fix missing metadata directly via a modern, glassmorphic UI.
     *   **Self-Healing Ledger**: Automatically cleans up "ghost" records if files are manually deleted from the library.
 *   **📤 Local Web Uploads**: Intuitive drag-and-drop zone for manual library additions.
-*   **🔒 Hardened Security**: JWT-based authentication with `HttpOnly` cookies and a secure first-run bootstrapping flow.
+*   **🔒 Hardened Security**: JWT-based authentication with `HttpOnly` cookies, strict `SameSite` policies, and configurable `Secure` flags for production environments.
+*   **🎨 Premium Branding**: Custom-designed visual identity with a modern favicon and glassmorphic UI elements.
 
 ---
 
@@ -70,6 +71,9 @@ Sonargate requires a few environment variables for security.
     ```
 2.  Open `.env` and provide a secure `JWT_SECRET`.
     *   *Note: Telegram `API_ID` and `API_HASH` are handled via the Web UI after first-run setup.*
+3.  Configure `COOKIE_SECURE` based on your environment:
+    *   Set to `true` (default) for production with HTTPS.
+    *   Set to `false` if running without SSL for local testing.
 
 ### 3. Deployment (Docker)
 Create a `docker-compose.yml`:
@@ -84,7 +88,7 @@ services:
     volumes:
       - ./data:/app/data
       - ./staging:/app/staging
-      - ./library:/library
+      - ./library:/app/library
     environment:
       - NODE_ENV=production
       - JWT_SECRET=your_secure_secret_here
