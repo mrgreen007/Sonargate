@@ -21,9 +21,18 @@ const ledgerModel = {
     return db.prepare('SELECT * FROM ledger ORDER BY created_at DESC LIMIT ?').all(limit);
   },
 
+  getPendingJobs: (): any[] => {
+    return db.prepare("SELECT * FROM ledger WHERE status = 'PENDING'").all();
+  },
+
   checkExistsByReference: (sourceReference: string): any => {
-    const row = db.prepare('SELECT id, status FROM ledger WHERE source_reference = ?').get(sourceReference);
+    const row = db.prepare('SELECT id, status, final_path FROM ledger WHERE source_reference = ?').get(sourceReference);
     return row;
+  },
+
+  deleteJob: (id: string) => {
+    const stmt = db.prepare('DELETE FROM ledger WHERE id = ?');
+    stmt.run(id);
   }
 };
 

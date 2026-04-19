@@ -4,12 +4,16 @@ import path from 'path';
 import crypto from 'crypto';
 import fs from 'fs';
 import ledgerModel from '../models/ledgerModel';
+import ingestionQueue from '../queue/ingestionQueue';
 
 // Resolve host-mapped staging directory
 const STAGING_DIR = path.resolve(__dirname, '../../../staging');
 if (!fs.existsSync(STAGING_DIR)) {
   fs.mkdirSync(STAGING_DIR, { recursive: true });
 }
+
+// Map the core library path for ghost-record dedup checking
+const LIBRARY_DIR = path.resolve(__dirname, '../../../library');
 
 // Memory storage to hash the file before writing to disk (preventing double writes if duplicate)
 // Wait, if it's large files, memory storage is bad. Let's use diskStorage and hash after, or stream it.
@@ -42,28 +46,45 @@ const ingestionController = {
       const filePath = req.file.path;
       const originalName = req.file.originalname;
 
-      // 1. Calculate File Hash for Deduplication (SHA-256)
-      const fileBuffer = fs.readFileSync(filePath);
-      const hashSum = crypto.createHash('sha256');
-      hashSum.update(fileBuffer);
-      const fileHash = hashSum.digest('hex');
+      // 1. Calculate File Hash for Deduplication (SHA-256) using a Stream to save RAM
+      const fileHash = await new Promise<string>((resolve, reject) => {
+        const hashSum = crypto.createHash('sha256');
+        const stream = fs.createReadStream(filePath);
+        stream.on('data', chunk => hashSum.update(chunk));
+        stream.on('end', () => resolve(hashSum.digest('hex')));
+        stream.on('error', reject);
+      });
 
       // 2. Check Ledger for Duplicates
       const existing = ledgerModel.checkExistsByReference(fileHash);
+      let isGhostRecord = false;
+      
       if (existing && existing.status !== 'FAILED') {
-        // Safe to delete from staging immediately
-        fs.unlinkSync(filePath);
-        return res.status(409).json({ error: `Duplicate file detected via hash. File is currently in ${existing.status} state.` });
+        if (existing.status === 'COMPLETED' && existing.final_path) {
+           // Verify physical existence of the file
+           const absolutePath = path.join(LIBRARY_DIR, existing.final_path.replace('/library/', ''));
+           if (!fs.existsSync(absolutePath)) {
+              console.log(`[Ghost Record Detected] File ${existing.final_path} missing from disk. Evicting dead record to permit clean upload.`);
+              ledgerModel.deleteJob(existing.id);
+              isGhostRecord = true;
+           }
+        }
+        
+        if (!isGhostRecord) {
+           if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+           return res.status(409).json({ error: `Duplicate file detected. Media is currently in ${existing.status} status.` });
+        }
       }
 
       // 3. Register PENDING task in Ledger
       // We use the fileHash as the source_reference for local files
-      const jobId = crypto.randomUUID();
+      const jobId = path.parse(req.file.filename).name; // Using multer's tempId
       ledgerModel.createPendingJob(jobId, 'LOCAL', fileHash, originalName);
 
-      // Phase 4 Note: Here we would trigger the `fastq` queue to process the file in background.
-      // For now, it stays in PENDING state.
-      // queue.push({ jobId, filePath, source: 'LOCAL' })
+      // 4. Push job to Worker Queue
+      ingestionQueue.push({ jobId, filePath, source: 'LOCAL' }).catch(err => {
+        console.error(`Queue Push Error for Job ${jobId}:`, err);
+      });
 
       return res.status(202).json({ 
         message: 'File uploaded to staging successfully and queued for processing.',
@@ -78,6 +99,70 @@ const ingestionController = {
         fs.unlinkSync(req.file.path);
       }
       return res.status(500).json({ error: 'Ingestion processing failed' });
+    }
+  },
+
+  getTags: async (req: Request | any, res: Response | any) => {
+    try {
+      const { id } = req.params;
+      const filePath = path.join(STAGING_DIR, `${id}.flac`);
+
+      if (!fs.existsSync(filePath)) {
+        return res.status(404).json({ error: 'File not found in staging.' });
+      }
+
+      // Use music-metadata to dynamically read the tags easily
+      const mm = await import('music-metadata');
+      const metadata = await mm.parseFile(filePath);
+      
+      return res.json({
+        artist: metadata.common.artist || metadata.common.albumartist || '',
+        album: metadata.common.album || '',
+        title: metadata.common.title || '',
+        track: metadata.common.track?.no ? String(metadata.common.track.no) : '',
+        year: metadata.common.year ? String(metadata.common.year) : '',
+        genre: metadata.common.genre?.length ? metadata.common.genre[0] : ''
+      });
+    } catch (err) {
+      return res.status(500).json({ error: 'Failed to read tags' });
+    }
+  },
+
+  updateTags: async (req: Request | any, res: Response | any) => {
+    try {
+      const { id } = req.params;
+      const { artist, album, title, track, year, genre } = req.body;
+      const filePath = path.join(STAGING_DIR, `${id}.flac`);
+
+      if (!fs.existsSync(filePath)) {
+        return res.status(404).json({ error: 'File not found in staging.' });
+      }
+
+      // We must dynamically import metaflac-js since it's a commonjs module usually
+      const Metaflac = (await import('metaflac-js')).default || require('metaflac-js');
+      const flac = new Metaflac(filePath);
+      
+      // Update Tags
+      if (artist) flac.setTag(`ARTIST=${artist}`);
+      if (album) flac.setTag(`ALBUM=${album}`);
+      if (title) flac.setTag(`TITLE=${title}`);
+      if (track) flac.setTag(`TRACKNUMBER=${track}`);
+      if (year) flac.setTag(`DATE=${year}`);
+      if (genre) flac.setTag(`GENRE=${genre}`);
+      
+      flac.save();
+
+      // Reset ledger back to PENDING and requeue!
+      ledgerModel.updateJobStatus(id, 'PENDING', null, null);
+      
+      ingestionQueue.push({ jobId: id, filePath, source: 'LOCAL' }).catch(err => {
+        console.error(`Queue Push Error for Job ${id}:`, err);
+      });
+
+      return res.json({ message: 'Tags updated successfully and file re-queued.' });
+    } catch (err: any) {
+      console.error(err);
+      return res.status(500).json({ error: 'Failed to update tags: ' + err.message });
     }
   },
 

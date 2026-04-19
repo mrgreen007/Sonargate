@@ -21,6 +21,7 @@
     "fastq": "^1.20.1",
     "input": "^1.0.1",
     "jsonwebtoken": "^9.0.3",
+    "metaflac-js": "^1.0.5",
     "multer": "^2.1.1",
     "music-metadata": "^11.12.3",
     "sanitize-filename": "^1.6.4",

@@ -38,3 +38,6 @@ yarn-error.log*
 
 # Telegram Session State 
 *.session
+
+# Test Media
+test_media/

@@ -6,6 +6,9 @@ import { initDatabase } from './models/schema';
 import authRoutes from './routes/authRoutes';
 import settingsRoutes from './routes/settingsRoutes';
 import ingestionRoutes from './routes/ingestionRoutes';
+import fs from 'fs';
+import ledgerModel from './models/ledgerModel';
+import ingestionQueue from './queue/ingestionQueue';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -22,6 +25,22 @@ app.use(cors({
 console.log('[Init] Bootstrapping Database...');
 initDatabase();
 console.log('[Init] Database ready.');
+
+// Resume any stalled PENDING jobs from prior sessions
+const pending = ledgerModel.getPendingJobs();
+if (pending && pending.length > 0) {
+  console.log(`[Queue] Resuming ${pending.length} stalled job(s)...`);
+  const STAGING_DIR = path.resolve(__dirname, '../../staging');
+  for (const job of pending) {
+    const filePath = path.join(STAGING_DIR, `${job.id}.flac`);
+    if (fs.existsSync(filePath)) {
+      ingestionQueue.push({ jobId: job.id, filePath, source: job.source_type as 'LOCAL' | 'TELEGRAM' }).catch(console.error);
+    } else {
+      // Orphan recovery: if the actual .flac is gone (maybe from the old UUID bug), just mark FAILED.
+      ledgerModel.updateJobStatus(job.id, 'FAILED', null, 'Orphaned job. File missing from staging volume.');
+    }
+  }
+}
 
 // API Routes
 app.use('/api/auth', authRoutes);

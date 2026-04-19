@@ -1,8 +1,8 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchApi } from '../services/api';
 import useSWR from 'swr';
-import { LogOut, Activity, Settings as SettingsIcon, UploadCloud, FileAudio, CheckCircle, XCircle, Clock } from 'lucide-react';
+import { LogOut, Activity, Settings as SettingsIcon, UploadCloud, FileAudio, CheckCircle, XCircle, Clock, AlertTriangle, Edit2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 
@@ -12,6 +12,7 @@ export default function Dashboard() {
   const { user, logout } = useAuth();
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [editingJob, setEditingJob] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Poll ledger every 2 seconds
@@ -75,16 +76,18 @@ export default function Dashboard() {
     if (status === 'COMPLETED') { color = 'var(--success)'; Icon = CheckCircle; }
     if (status === 'FAILED') { color = 'var(--error)'; Icon = XCircle; }
     if (status === 'PENDING') { color = '#ffb34e'; Icon = Clock; }
+    if (status === 'ACTION_NEEDED') { color = 'var(--primary)'; Icon = AlertTriangle; }
 
     return (
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color, fontSize: '0.85rem', fontWeight: 600 }}>
-        <Icon size={14} /> {status}
+        <Icon size={14} /> {status === 'ACTION_NEEDED' ? 'MANUAL EDIT' : status}
       </span>
     );
   };
 
   return (
-    <div style={{ padding: '40px', maxWidth: '1200px', margin: '0 auto' }}>
+    <>
+      <div style={{ padding: '40px', maxWidth: '1200px', margin: '0 auto' }}>
       <div className="glass-panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
           <div style={{ background: 'var(--primary)', padding: '12px', borderRadius: '12px' }}>
@@ -182,7 +185,16 @@ export default function Dashboard() {
                       </td>
                       <td style={{ padding: '12px 8px' }}><StatusBadge status={job.status} /></td>
                       <td style={{ padding: '12px 8px', color: 'var(--text-muted)', fontSize: '0.8rem' }}>
-                        {job.status === 'FAILED' ? <span style={{ color: 'var(--error)' }}>{job.error_reason}</span> : (job.final_path || '/staging/...')}
+                        {job.status === 'FAILED' ? <span style={{ color: 'var(--error)' }}>{job.error_reason}</span> : 
+                         job.status === 'ACTION_NEEDED' ? (
+                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                             <span style={{ color: 'var(--primary)' }}>Missing Tags</span>
+                             <button onClick={() => setEditingJob(job.id)} className="btn-primary" style={{ padding: '4px 8px', fontSize: '0.75rem', height: 'auto', background: 'var(--primary)', color: 'white' }}>
+                               <Edit2 size={12} /> Edit
+                             </button>
+                           </div>
+                         ) : 
+                         (job.final_path || '/staging/...')}
                       </td>
                     </tr>
                   ))}
@@ -193,5 +205,122 @@ export default function Dashboard() {
         </div>
       </div>
     </div>
+      
+      {editingJob && (
+        <TagEditorModal 
+          jobId={editingJob} 
+          onClose={() => setEditingJob(null)} 
+          onSaved={() => mutate()} 
+        />
+      )}
+    </>
   );
 }
+
+const TagEditorModal = ({ jobId, onClose, onSaved }: { jobId: string, onClose: () => void, onSaved: () => void }) => {
+  const [data, setData] = useState({ artist: '', album: '', title: '', track: '', year: '', genre: '' });
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    fetchApi(`/ingest/${jobId}/tags`)
+      .then(res => {
+        setData({ 
+          artist: res.artist || '', 
+          album: res.album || '', 
+          title: res.title || '',
+          track: res.track || '',
+          year: res.year || '',
+          genre: res.genre || ''
+        });
+        setLoading(false);
+      })
+      .catch(e => {
+        toast.error('Failed to load existing tags');
+        onClose();
+      });
+  }, [jobId]);
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await fetchApi(`/ingest/${jobId}/tags`, { method: 'PUT', body: JSON.stringify(data) });
+      toast.success('Metadata enriched & file re-queued!');
+      onSaved();
+      onClose();
+    } catch(e: any) {
+      toast.error(e.message || 'Failed to save tags');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(5, 8, 20, 0.85)', backdropFilter: 'blur(8px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000}}>
+      <div className="glass-panel" style={{ width: '550px', display: 'flex', flexDirection: 'column', gap: '24px', padding: '32px', background: 'linear-gradient(135deg, rgba(255,255,255,0.05) 0%, rgba(255,255,255,0.01) 100%)', boxShadow: '0 24px 64px rgba(0,0,0,0.4)', border: '1px solid rgba(255,255,255,0.1)' }}>
+        
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '16px' }}>
+          <div style={{ background: 'linear-gradient(135deg, #00c3ff 0%, #005eff 100%)', padding: '10px', borderRadius: '12px', boxShadow: '0 8px 16px rgba(0, 94, 255, 0.3)' }}>
+             <Edit2 size={24} color="white" />
+          </div>
+          <div>
+            <h2 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 600, letterSpacing: '-0.02em' }}>Enrich Metadata</h2>
+            <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.9rem' }}>Fill in the missing details to permanently update the FLAC header.</p>
+          </div>
+        </div>
+
+        {loading ? (
+          <div style={{ padding: '40px 0', textAlign: 'center' }}>
+             <Clock size={32} color="var(--primary)" style={{ marginBottom: '16px' }} />
+             <p style={{ color: 'var(--text-muted)' }}>Scanning native FLAC header...</p>
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+            <div style={{ gridColumn: 'span 2' }}>
+              <label style={{ display: 'block', marginBottom: '8px', fontSize: '0.85rem', fontWeight: 500, color: '#bcc3d4', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Title</label>
+              <input type="text" className="form-input" style={{ fontSize: '1.1rem' }} value={data.title} onChange={e => setData({...data, title: e.target.value})} placeholder="e.g. Bohemian Rhapsody" />
+            </div>
+            
+            <div>
+              <label style={{ display: 'block', marginBottom: '8px', fontSize: '0.85rem', fontWeight: 500, color: '#bcc3d4', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Artist</label>
+              <input type="text" className="form-input" value={data.artist} onChange={e => setData({...data, artist: e.target.value})} placeholder="e.g. Queen" />
+            </div>
+            
+            <div>
+              <label style={{ display: 'block', marginBottom: '8px', fontSize: '0.85rem', fontWeight: 500, color: '#bcc3d4', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Album</label>
+              <input type="text" className="form-input" value={data.album} onChange={e => setData({...data, album: e.target.value})} placeholder="e.g. A Night at the Opera" />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', marginBottom: '8px', fontSize: '0.85rem', fontWeight: 500, color: '#bcc3d4', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Track #</label>
+              <input type="number" className="form-input" value={data.track} onChange={e => setData({...data, track: e.target.value})} placeholder="01" />
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+              <div>
+                 <label style={{ display: 'block', marginBottom: '8px', fontSize: '0.85rem', fontWeight: 500, color: '#bcc3d4', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Year</label>
+                 <input type="text" className="form-input" value={data.year} onChange={e => setData({...data, year: e.target.value})} placeholder="1975" />
+              </div>
+              <div>
+                 <label style={{ display: 'block', marginBottom: '8px', fontSize: '0.85rem', fontWeight: 500, color: '#bcc3d4', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Genre</label>
+                 <input type="text" className="form-input" value={data.genre} onChange={e => setData({...data, genre: e.target.value})} placeholder="Rock" />
+              </div>
+            </div>
+
+            <div style={{ gridColumn: 'span 2', display: 'flex', gap: '16px', marginTop: '24px', paddingTop: '24px', borderTop: '1px solid rgba(255,255,255,0.05)' }}>
+              <button 
+                style={{ flex: 1, padding: '14px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.02)', color: '#fff', fontSize: '1rem', fontWeight: 600, cursor: 'pointer', transition: 'all 0.2s' }} 
+                onClick={onClose}
+              >Cancel</button>
+              <button 
+                style={{ flex: 2, padding: '14px', borderRadius: '8px', border: 'none', background: 'linear-gradient(135deg, var(--primary) 0%, #005eff 100%)', color: '#fff', fontSize: '1rem', fontWeight: 600, cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 8px 24px rgba(0, 136, 204, 0.4)' }} 
+                onClick={handleSave} 
+                disabled={saving}
+              >{saving ? 'Synthesizing...' : 'Save & Append to Library'}</button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

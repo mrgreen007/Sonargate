@@ -23,7 +23,7 @@ const initDatabase = () => {
         source_reference TEXT NOT NULL, -- Message ID or File Hash
         original_filename TEXT NOT NULL,
         final_path TEXT,
-        status TEXT NOT NULL DEFAULT 'PENDING', -- 'PENDING' | 'COMPLETED' | 'FAILED'
+        status TEXT NOT NULL DEFAULT 'PENDING', -- 'PENDING' | 'COMPLETED' | 'FAILED' | 'ACTION_NEEDED'
         error_reason TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
@@ -52,7 +52,7 @@ const initDatabase = () => {
     if (checkSettings.count === 0) {
       const stmt = db.prepare("INSERT INTO system_settings (key, value) VALUES (?, ?)");
       stmt.run('output_template', '/library/{{artist}}/{{album}}/{{track}} - {{title}}.flac');
-      stmt.run('missing_tag_action', 'quarantine');
+      stmt.run('missing_tag_action', 'manual');
       stmt.run('validation_mode', 'strict');
     }
   });

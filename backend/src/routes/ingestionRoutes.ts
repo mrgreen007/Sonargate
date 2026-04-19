@@ -12,4 +12,8 @@ router.post('/local', ingestionController.uploadMiddleware, ingestionController.
 // View ledger
 router.get('/ledger', ingestionController.getLedger);
 
+// Tag Editing
+router.get('/:id/tags', ingestionController.getTags);
+router.put('/:id/tags', ingestionController.updateTags);
+
 export default router;
