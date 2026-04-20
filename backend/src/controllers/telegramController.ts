@@ -30,7 +30,8 @@ const telegramController = {
                  }
                  return {
                      ...ch,
-                     completedCount: ledgerModel.getCompletedCountForChannel(ch.channelId)
+                     completedCount: ledgerModel.getCompletedCountForChannel(ch.channelId),
+                     isSyncing: telegramService.isSyncing(ch.channelId)
                  };
              });
          } catch(_e) { /* ignore parse error */ }
@@ -60,7 +61,8 @@ const telegramController = {
       // Helper to enrich channels with live progress for the frontend
       const enrichChannels = (channels: any[]) => channels.map((ch: any) => ({
           ...ch,
-          completedCount: ledgerModel.getCompletedCountForChannel(ch.channelId)
+          completedCount: ledgerModel.getCompletedCountForChannel(ch.channelId),
+          isSyncing: telegramService.isSyncing(ch.channelId)
       }));
 
       if (action === 'add') {
@@ -86,8 +88,14 @@ const telegramController = {
             return res.status(404).json({ error: "Channel not found in whitelist." });
          }
       } else if (action === 'sync_history') {
+         if (telegramService.isSyncing(channelIdentifier)) {
+            return res.status(400).json({ error: "Sync already in progress for this channel." });
+         }
          await telegramService.syncHistory(channelIdentifier);
          return res.json({ message: "Deep historical sync started in background.", channels: enrichChannels(activeChannels) });
+      } else if (action === 'abort_sync') {
+         telegramService.abortSync(channelIdentifier);
+         return res.json({ message: "Sync abortion signal sent.", channels: enrichChannels(activeChannels) });
       }
       
       res.status(400).json({ error: "Invalid action." });

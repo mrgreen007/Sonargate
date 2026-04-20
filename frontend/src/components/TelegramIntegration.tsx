@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { fetchApi } from '../services/api';
 import toast from 'react-hot-toast';
-import { Send, ShieldAlert, Plus, Trash2, Edit3, Check, X, DownloadCloud } from 'lucide-react';
+import { Send, ShieldAlert, Plus, Trash2, Edit3, Check, X, DownloadCloud, XCircle, Loader2 } from 'lucide-react';
 
 export default function TelegramIntegration() {
   const [status, setStatus] = useState<any>({ active: false, api_id: '', active_channels: '[]' });
@@ -22,6 +22,12 @@ export default function TelegramIntegration() {
 
   const [editingLimitId, setEditingLimitId] = useState<string | null>(null);
   const [editingLimitValue, setEditingLimitValue] = useState('');
+
+  const [confirmAction, setConfirmAction] = useState<{ 
+    type: 'sync' | 'abort' | 'remove', 
+    channelId: string, 
+    title?: string 
+  } | null>(null);
 
   const loadStatus = async () => {
     try {
@@ -110,10 +116,29 @@ export default function TelegramIntegration() {
          body: JSON.stringify({ action: 'sync_history', channelIdentifier: channelId })
       });
       toast.success(res.message);
+      loadStatus();
     } catch(err: any) {
       toast.error(err.message || "Failed to trigger historical sync.");
     } finally {
       setLoading(false);
+      setConfirmAction(null);
+    }
+  };
+
+  const handleAbortSync = async (channelId: string) => {
+    try {
+      setLoading(true);
+      const res = await fetchApi('/telegram/channels', {
+         method: 'POST',
+         body: JSON.stringify({ action: 'abort_sync', channelIdentifier: channelId })
+      });
+      toast.success(res.message);
+      loadStatus();
+    } catch(err: any) {
+      toast.error(err.message || "Failed to abort sync.");
+    } finally {
+      setLoading(false);
+      setConfirmAction(null);
     }
   };
 
@@ -149,6 +174,7 @@ export default function TelegramIntegration() {
       toast.error(err.message || "Failed to remove channel");
     } finally {
       setLoading(false);
+      setConfirmAction(null);
     }
   };
 
@@ -278,10 +304,28 @@ export default function TelegramIntegration() {
 
                        {/* Row 4: Action buttons */}
                        <div style={{ display: 'flex', gap: '8px' }}>
-                         <button onClick={() => handleSyncHistory(ch.channelId)} disabled={loading} style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '8px 12px', borderRadius: '6px', border: '1px solid rgba(78,142,255,0.2)', background: 'rgba(78,142,255,0.08)', color: 'var(--primary)', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 500 }}>
-                           <DownloadCloud size={14} /> Sync History
-                         </button>
-                         <button onClick={() => handleRemoveChannel(ch.channelId)} style={{ padding: '8px 12px', borderRadius: '6px', border: '1px solid rgba(255,78,78,0.2)', background: 'rgba(255,78,78,0.08)', color: 'var(--error)', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                         {ch.isSyncing ? (
+                           <button 
+                             onClick={() => setConfirmAction({ type: 'abort', channelId: ch.channelId, title: ch.title })} 
+                             disabled={loading} 
+                             style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '8px 12px', borderRadius: '6px', border: '1px solid rgba(255,165,0,0.2)', background: 'rgba(255,165,0,0.08)', color: 'orange', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 500 }}
+                           >
+                             <XCircle size={14} /> Abort Sync
+                           </button>
+                         ) : (
+                           <button 
+                             onClick={() => setConfirmAction({ type: 'sync', channelId: ch.channelId, title: ch.title })} 
+                             disabled={loading} 
+                             style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '8px 12px', borderRadius: '6px', border: '1px solid rgba(78,142,255,0.2)', background: 'rgba(78,142,255,0.08)', color: 'var(--primary)', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 500 }}
+                           >
+                             <DownloadCloud size={14} /> Sync History
+                           </button>
+                         )}
+                         <button 
+                           onClick={() => setConfirmAction({ type: 'remove', channelId: ch.channelId, title: ch.title })} 
+                           disabled={loading}
+                           style={{ padding: '8px 12px', borderRadius: '6px', border: '1px solid rgba(255,78,78,0.2)', background: 'rgba(255,78,78,0.08)', color: 'var(--error)', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '6px' }}
+                         >
                            <Trash2 size={14} /> Remove
                          </button>
                        </div>
@@ -324,6 +368,73 @@ export default function TelegramIntegration() {
                {loading ? 'Verifying...' : <><Plus size={18} /> Validate & Add Channel</>}
              </button>
            </div>
+        </div>
+      )}
+
+      {/* Confirmation Modal */}
+      {confirmAction && (
+        <div 
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }} 
+          onClick={() => !loading && setConfirmAction(null)}
+        >
+          <div className="glass-panel" style={{ maxWidth: '400px', width: '90%', padding: '28px' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
+              <div style={{ 
+                background: confirmAction.type === 'remove' ? 'rgba(255,78,78,0.15)' : 'rgba(78,142,255,0.15)', 
+                padding: '10px', 
+                borderRadius: '10px' 
+              }}>
+                {confirmAction.type === 'remove' && <Trash2 size={22} color="var(--error)" />}
+                {confirmAction.type === 'sync' && <DownloadCloud size={22} color="var(--primary)" />}
+                {confirmAction.type === 'abort' && <XCircle size={22} color="orange" />}
+              </div>
+              <h3 style={{ margin: 0, fontSize: '1.1rem' }}>
+                {confirmAction.type === 'remove' && 'Remove Channel'}
+                {confirmAction.type === 'sync' && 'Start Deep Sync'}
+                {confirmAction.type === 'abort' && 'Abort Ongoing Sync'}
+              </h3>
+            </div>
+            
+            <p style={{ color: 'var(--text-muted)', margin: '0 0 20px 0', fontSize: '0.9rem', lineHeight: '1.5' }}>
+              {confirmAction.type === 'remove' && `Are you sure you want to stop monitoring "${confirmAction.title}"? This won't delete already ingested files.`}
+              {confirmAction.type === 'sync' && `Start scanning historical messages for "${confirmAction.title}"? This may take some time depending on channel size.`}
+              {confirmAction.type === 'abort' && `Stop the current historical scan for "${confirmAction.title}"? You can resume later.`}
+            </p>
+
+            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+              <button 
+                disabled={loading}
+                onClick={() => setConfirmAction(null)}
+                style={{ padding: '8px 20px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.05)', color: 'var(--text-main)', cursor: 'pointer', fontSize: '0.85rem' }}
+              >
+                Cancel
+              </button>
+              <button 
+                disabled={loading}
+                onClick={() => {
+                  if (confirmAction.type === 'remove') handleRemoveChannel(confirmAction.channelId);
+                  if (confirmAction.type === 'sync') handleSyncHistory(confirmAction.channelId);
+                  if (confirmAction.type === 'abort') handleAbortSync(confirmAction.channelId);
+                }}
+                style={{ 
+                  padding: '8px 20px', 
+                  borderRadius: '8px', 
+                  border: 'none', 
+                  background: confirmAction.type === 'remove' ? 'var(--error)' : 'var(--primary)', 
+                  color: 'white', 
+                  cursor: 'pointer', 
+                  fontSize: '0.85rem', 
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px'
+                }}
+              >
+                {loading && <Loader2 size={14} className="spin" />}
+                {confirmAction.type === 'remove' ? 'Remove' : confirmAction.type === 'abort' ? 'Stop Sync' : 'Start Sync'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

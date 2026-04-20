@@ -21,6 +21,50 @@ const ledgerModel = {
     return db.prepare('SELECT * FROM ledger ORDER BY created_at DESC LIMIT ?').all(limit);
   },
 
+  getFilteredJobs: (limit: number, offset: number, status?: string, source?: string, search?: string) => {
+    let query = 'SELECT * FROM ledger WHERE 1=1';
+    const params: any[] = [];
+
+    if (status && status !== 'ALL') {
+      query += ' AND status = ?';
+      params.push(status);
+    }
+    if (source && source !== 'ALL') {
+      query += ' AND source_type = ?';
+      params.push(source);
+    }
+    if (search) {
+      query += ' AND original_filename LIKE ?';
+      params.push(`%${search}%`);
+    }
+
+    query += ' ORDER BY created_at DESC LIMIT ? OFFSET ?';
+    params.push(limit, offset);
+
+    return db.prepare(query).all(...params);
+  },
+
+  getFilteredJobsCount: (status?: string, source?: string, search?: string) => {
+    let query = 'SELECT COUNT(*) as count FROM ledger WHERE 1=1';
+    const params: any[] = [];
+
+    if (status && status !== 'ALL') {
+      query += ' AND status = ?';
+      params.push(status);
+    }
+    if (source && source !== 'ALL') {
+      query += ' AND source_type = ?';
+      params.push(source);
+    }
+    if (search) {
+      query += ' AND original_filename LIKE ?';
+      params.push(`%${search}%`);
+    }
+
+    const row = db.prepare(query).get(...params) as any;
+    return row.count;
+  },
+
   getPendingJobs: (): any[] => {
     return db.prepare("SELECT * FROM ledger WHERE status = 'PENDING'").all();
   },

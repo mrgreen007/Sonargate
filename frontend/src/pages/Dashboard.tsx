@@ -17,8 +17,36 @@ export default function Dashboard() {
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [sourceFilter, setSourceFilter] = useState('ALL');
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  // Debounce search input
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 500);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // Reset to page 1 when filters change
+  useEffect(() => {
+    setPage(1);
+  }, [statusFilter, sourceFilter, debouncedSearch, limit]);
+
+  const queryParams = new URLSearchParams({
+    page: String(page),
+    limit: String(limit),
+    status: statusFilter,
+    source: sourceFilter,
+    search: debouncedSearch
+  });
+
   // Poll ledger every 2 seconds
-  const { data: ledger, mutate } = useSWR('/ingest/ledger', fetcher, { refreshInterval: 2000 });
+  const { data: ledgerData, mutate } = useSWR(`/ingest/ledger?${queryParams.toString()}`, fetcher, { refreshInterval: 2000 });
+  const ledger = ledgerData?.jobs || [];
+  const pagination = ledgerData?.pagination || { currentPage: 1, totalPages: 1, totalCount: 0 };
 
   const handleDrag = (e: any) => {
     e.preventDefault();
@@ -155,14 +183,60 @@ export default function Dashboard() {
         </div>
 
         {/* Live Ledger Activity */}
-        <div className="glass-panel" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column', maxHeight: '600px' }}>
+        <div className="glass-panel" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
           <div style={{ paddingBottom: '16px', borderBottom: '1px solid var(--glass-border)', marginBottom: '16px', flexShrink: 0 }}>
-            <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}><FileAudio size={20} /> Real-Time Ingestion Ledger</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}><FileAudio size={20} /> Ingestion Ledger</h3>
+              <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Total: {pagination.totalCount}</div>
+            </div>
+
+            {/* Filter Bar */}
+            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+              <input 
+                type="text" 
+                placeholder="Search filename..." 
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                style={{ 
+                  flex: 2,
+                  minWidth: '150px',
+                  background: 'rgba(255,255,255,0.05)',
+                  border: '1px solid rgba(255,255,255,0.1)',
+                  borderRadius: '6px',
+                  padding: '8px 12px',
+                  color: 'white',
+                  fontSize: '0.85rem'
+                }}
+              />
+              <select 
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="form-select"
+                style={{ flex: 1 }}
+              >
+                <option value="ALL">All Status</option>
+                <option value="PENDING">Pending</option>
+                <option value="COMPLETED">Completed</option>
+                <option value="FAILED">Failed</option>
+                <option value="ACTION_NEEDED">Action Needed</option>
+                <option value="MISSING">Missing</option>
+              </select>
+              <select 
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value)}
+                className="form-select"
+                style={{ flex: 1 }}
+              >
+                <option value="ALL">All Sources</option>
+                <option value="TELEGRAM">Telegram</option>
+                <option value="LOCAL">Local</option>
+              </select>
+            </div>
           </div>
           
           <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
-            {!ledger ? (
-              <p style={{ color: 'var(--text-muted)' }}>Loading queue...</p>
+            {!ledgerData ? (
+              <p style={{ color: 'var(--text-muted)', padding: '20px' }}>Loading queue...</p>
             ) : ledger.length === 0 ? (
               <p style={{ color: 'var(--text-muted)' }}>No ingestion jobs recorded yet.</p>
             ) : (
@@ -173,6 +247,7 @@ export default function Dashboard() {
                     <th style={{ padding: '12px 8px' }}>Filename</th>
                     <th style={{ padding: '12px 8px' }}>Status</th>
                     <th style={{ padding: '12px 8px' }}>Destination</th>
+                    <th style={{ padding: '12px 8px' }}>Added</th>
                     <th style={{ padding: '12px 8px', width: '50px' }}></th>
                   </tr>
                 </thead>
@@ -205,6 +280,9 @@ export default function Dashboard() {
                          ) : 
                          (job.final_path || '/staging/...')}
                       </td>
+                      <td style={{ padding: '12px 8px', color: 'var(--text-muted)', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
+                        {job.created_at ? new Date(job.created_at).toLocaleDateString() : 'N/A'}
+                      </td>
                       <td style={{ padding: '12px 8px' }}>
                         <button 
                           title="Delete entry & files"
@@ -219,6 +297,61 @@ export default function Dashboard() {
                 </tbody>
               </table>
             )}
+          </div>
+
+          <div style={{ 
+            marginTop: '16px', 
+            paddingTop: '16px', 
+            borderTop: '1px solid var(--glass-border)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            fontSize: '0.85rem'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span style={{ color: 'var(--text-muted)' }}>Show</span>
+              <select 
+                value={limit}
+                onChange={(e) => setLimit(Number(e.target.value))}
+                className="form-select"
+                style={{ width: 'auto', padding: '4px 32px 4px 12px', fontSize: '0.85rem' }}
+              >
+                <option value={20}>20</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+              </select>
+              <span style={{ color: 'var(--text-muted)' }}>per page</span>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+              <button 
+                disabled={page === 1}
+                onClick={() => setPage(p => Math.max(1, p - 1))}
+                style={{ 
+                  background: 'rgba(255,255,255,0.05)',
+                  border: '1px solid rgba(255,255,255,0.1)',
+                  borderRadius: '6px',
+                  padding: '6px 12px',
+                  color: page === 1 ? 'var(--text-muted)' : 'white',
+                  cursor: page === 1 ? 'not-allowed' : 'pointer'
+                }}
+              >Previous</button>
+              
+              <span style={{ color: 'var(--text-muted)' }}>Page {pagination.currentPage} of {pagination.totalPages || 1}</span>
+              
+              <button 
+                disabled={page >= pagination.totalPages}
+                onClick={() => setPage(p => p + 1)}
+                style={{ 
+                  background: 'rgba(255,255,255,0.05)',
+                  border: '1px solid rgba(255,255,255,0.1)',
+                  borderRadius: '6px',
+                  padding: '6px 12px',
+                  color: page >= pagination.totalPages ? 'var(--text-muted)' : 'white',
+                  cursor: page >= pagination.totalPages ? 'not-allowed' : 'pointer'
+                }}
+              >Next</button>
+            </div>
           </div>
         </div>
       </div>

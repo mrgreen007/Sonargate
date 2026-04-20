@@ -80,7 +80,7 @@ export default function Settings() {
         <div className="form-group" style={{ marginTop: '24px' }}>
           <label className="form-label">Missing Metadata Action</label>
           <select 
-            className="form-input" 
+            className="form-select" 
             name="missing_tag_action" 
             value={settings.missing_tag_action || ''} 
             onChange={handleChange}
@@ -94,7 +94,7 @@ export default function Settings() {
         <div className="form-group" style={{ marginTop: '24px' }}>
           <label className="form-label">Audio Validation Rigor</label>
           <select 
-            className="form-input" 
+            className="form-select" 
             name="validation_mode" 
             value={settings.validation_mode || ''} 
             onChange={handleChange}

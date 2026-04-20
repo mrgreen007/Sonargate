@@ -15,6 +15,7 @@ const LIBRARY_DIR = path.resolve(__dirname, '../../../library');
 // Auth Memory Store
 const pendingClients = new Map<string, TelegramClient>();
 let permanentClient: TelegramClient | null = null;
+const activeSyncs = new Set<string>();
 
 const setupListener = (client: TelegramClient) => {
   client.addEventHandler(async (event: any) => {
@@ -191,6 +192,7 @@ const telegramService = {
     (async () => {
       try {
         console.log(`[Historical Sync] Starting deep sync for ${channelConfig.title || channelId}...`);
+        activeSyncs.add(channelId.toString());
         
         // Ghost Record Cleanup: purge ledger entries whose files no longer exist on disk
         const completedJobs = ledgerModel.getCompletedJobsForChannel(channelId);
@@ -250,6 +252,12 @@ const telegramService = {
         const BATCH_SIZE = 100;
 
         while (hasMore) {
+          // Check if sync was aborted
+          if (!activeSyncs.has(channelId.toString())) {
+             console.log(`[Historical Sync] Abort signal received for ${channelConfig.title || channelId}. Stopping.`);
+             break;
+          }
+
           if (limit > 0 && localCompletedCount >= limit) {
              console.log(`[Historical Sync] Quota maxed out (${limit}) for ${channelConfig.title}. Halting early!`);
              break;
@@ -273,6 +281,9 @@ const telegramService = {
 
           for (const message of batch) {
             if (limit > 0 && localCompletedCount >= limit) break;
+            
+            // Check for abort signal inside the batch loop for instant response
+            if (!activeSyncs.has(channelId.toString())) break;
 
             if (message.media?.document && message.media.document.mimeType === "audio/flac") {
               const sourceReference = `tg_${message.id}`;
@@ -318,9 +329,21 @@ const telegramService = {
         console.log(`[Historical Sync] Completed historically traversing ${channelConfig.title}.`);
       } catch (err) {
         console.error(`[Historical Sync] Engine crashed:`, err);
+      } finally {
+        activeSyncs.delete(channelId.toString());
       }
     })();
   },
+
+  abortSync: (channelId: string) => {
+    activeSyncs.delete(channelId.toString());
+    return true;
+  },
+
+  isSyncing: (channelId: string) => {
+    return activeSyncs.has(channelId.toString());
+  },
+
 
   bootListener: async () => {
     const config = telegramModel.getConfig();

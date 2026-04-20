@@ -168,7 +168,16 @@ const ingestionController = {
 
   getLedger: (req: Request | any, res: Response | any) => {
     try {
-      const jobs = ledgerModel.getRecentJobs(50);
+      const page = parseInt(req.query.page as string) || 1;
+      const limit = parseInt(req.query.limit as string) || 20;
+      const status = req.query.status as string;
+      const source = req.query.source as string;
+      const search = req.query.search as string;
+
+      const offset = (page - 1) * limit;
+
+      const jobs = ledgerModel.getFilteredJobs(limit, offset, status, source, search);
+      const totalCount = ledgerModel.getFilteredJobsCount(status, source, search);
       
       // Verify COMPLETED entries still have files on disk
       for (const job of jobs as any[]) {
@@ -182,7 +191,15 @@ const ingestionController = {
         }
       }
       
-      res.json(jobs);
+      res.json({
+        jobs,
+        pagination: {
+          currentPage: page,
+          limit,
+          totalCount,
+          totalPages: Math.ceil(totalCount / limit)
+        }
+      });
     } catch (_err) {
       res.status(500).json({ error: 'Failed to fetch ledger' });
     }
