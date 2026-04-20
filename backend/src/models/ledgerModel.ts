@@ -1,12 +1,18 @@
 import db from './db';
+import path from 'path';
+import fs from 'fs';
 
 const ledgerModel = {
-  createPendingJob: (id: string, sourceType: string, sourceReference: string, originalFilename: string, sourceChannel: string | null = null, contentHash: string | null = null) => {
+  createPendingJob: (id: string, sourceType: string, sourceReference: string, originalFilename: string, sourceChannel: string | null = null, contentHash: string | null = null, fileSize: number | null = null) => {
     const stmt = db.prepare(`
-      INSERT INTO ledger (id, source_type, source_reference, original_filename, source_channel, content_hash, status) 
-      VALUES (?, ?, ?, ?, ?, ?, 'PENDING')
+      INSERT INTO ledger (id, source_type, source_reference, original_filename, source_channel, content_hash, status, file_size) 
+      VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?)
     `);
-    stmt.run(id, sourceType, sourceReference, originalFilename, sourceChannel, contentHash);
+    
+    // Ensure we don't pass undefined or NaN to better-sqlite3
+    const safeFileSize = (typeof fileSize === 'number' && !isNaN(fileSize)) ? fileSize : null;
+    
+    stmt.run(id, sourceType, sourceReference, originalFilename, sourceChannel, contentHash, safeFileSize);
     return id;
   },
 
@@ -109,6 +115,49 @@ const ledgerModel = {
       SELECT id FROM ledger 
       WHERE source_channel = ? AND status = 'MISSING'
     `).all(channelId) as any[];
+  },
+
+  getSystemStats: () => {
+    const stats = db.prepare(`
+      SELECT 
+        COUNT(CASE WHEN status = 'COMPLETED' THEN 1 END) as totalMusic,
+        SUM(CASE WHEN status = 'COMPLETED' THEN file_size ELSE 0 END) as totalSize,
+        COUNT(CASE WHEN status IN ('PENDING', 'DOWNLOADING') THEN 1 END) as pending,
+        COUNT(CASE WHEN status = 'FAILED' THEN 1 END) as failed,
+        COUNT(CASE WHEN status = 'ACTION_NEEDED' THEN 1 END) as actionNeeded
+      FROM ledger
+    `).get() as any;
+
+    return {
+      totalMusic: stats.totalMusic || 0,
+      totalSize: stats.totalSize || 0,
+      pending: stats.pending || 0,
+      failed: stats.failed || 0,
+      actionNeeded: stats.actionNeeded || 0,
+    };
+  },
+
+  backfillFileSizes: (libraryDir: string) => {
+    const entries = db.prepare("SELECT id, final_path FROM ledger WHERE status = 'COMPLETED' AND file_size IS NULL").all() as any[];
+    
+    if (entries.length === 0) return;
+
+    console.log(`[Backfill] Found ${entries.length} records missing file_size. Starting backfill...`);
+    
+    const stmt = db.prepare("UPDATE ledger SET file_size = ? WHERE id = ?");
+    
+    let updated = 0;
+    for (const entry of entries) {
+      if (!entry.final_path) continue;
+      
+      const absolutePath = path.join(libraryDir, entry.final_path.replace('/library/', ''));
+      if (fs.existsSync(absolutePath)) {
+        const stats = fs.statSync(absolutePath);
+        stmt.run(stats.size, entry.id);
+        updated++;
+      }
+    }
+    console.log(`[Backfill] Successfully updated ${updated} records.`);
   }
 };
 

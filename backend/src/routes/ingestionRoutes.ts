@@ -9,6 +9,9 @@ router.use(requireAuth);
 // Trigger local ingestion
 router.post('/local', ingestionController.uploadMiddleware, ingestionController.handleLocalUpload);
 
+// View Stats
+router.get('/stats', ingestionController.getStats);
+
 // View ledger
 router.get('/ledger', ingestionController.getLedger);
 

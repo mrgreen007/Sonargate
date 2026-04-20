@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import ledgerModel from '../models/ledgerModel';
 import ingestionQueue from '../queue/ingestionQueue';
+import telegramService from '../services/telegramService';
 
 // Resolve host-mapped staging directory
 const STAGING_DIR = path.resolve(__dirname, '../../../staging');
@@ -79,7 +80,7 @@ const ingestionController = {
       // 3. Register PENDING task in Ledger
       // We use the fileHash as the source_reference for local files
       const jobId = path.parse(req.file.filename).name; // Using multer's tempId
-      ledgerModel.createPendingJob(jobId, 'LOCAL', fileHash, originalName);
+      ledgerModel.createPendingJob(jobId, 'LOCAL', fileHash, originalName, null, fileHash, req.file.size);
 
       // 4. Push job to Worker Queue
       ingestionQueue.push({ jobId, filePath, source: 'LOCAL' }).catch(err => {
@@ -221,6 +222,30 @@ const ingestionController = {
       });
     } catch (_err) {
       res.status(500).json({ error: 'Failed to fetch ledger' });
+    }
+  },
+
+  getStats: (_req: Request | any, res: Response | any) => {
+    try {
+      const ledgerStats = ledgerModel.getSystemStats();
+      const activeSyncCount = telegramService.getActiveSyncCount();
+      const downloadProgress = telegramService.getDownloadProgress();
+      
+      // Get internal fastq state for "Sync in progress" logic
+      const queueLength = (ingestionQueue as any).length();
+      const queueRunning = (ingestionQueue as any).running();
+      
+      res.json({
+        ...ledgerStats,
+        activeSyncCount,
+        downloadProgress,
+        queue: {
+          length: queueLength,
+          running: queueRunning
+        }
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: 'Failed to fetch stats: ' + err.message });
     }
   },
 

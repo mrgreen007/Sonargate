@@ -2,12 +2,76 @@ import { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchApi } from '../services/api';
 import useSWR from 'swr';
-import { LogOut, Activity, Settings as SettingsIcon, UploadCloud, FileAudio, CheckCircle, XCircle, Clock, AlertTriangle, Edit2, Trash2 } from 'lucide-react';
+import { LogOut, Activity, Settings as SettingsIcon, UploadCloud, FileAudio, CheckCircle, XCircle, Clock, AlertTriangle, Edit2, Trash2, Database, TrendingUp, HardDrive, Zap } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import TelegramIntegration from '../components/TelegramIntegration';
 
 const fetcher = (url: string) => fetchApi(url);
+
+const formatSize = (bytes: number) => {
+  if (bytes === 0) return '0 Bytes';
+  const k = 1024;
+  const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+};
+
+const StatsCard = ({ title, value, subValue, icon: Icon, color, loading, status, progress }: any) => (
+  <div className="glass-panel" style={{ 
+    padding: '24px', 
+    display: 'flex', 
+    flexDirection: 'column', 
+    gap: '12px',
+    background: `linear-gradient(135deg, ${color}10 0%, rgba(255,255,255,0.02) 100%)`,
+    border: '1px solid rgba(255,255,255,0.05)',
+    position: 'relative',
+    overflow: 'hidden',
+    transition: 'transform 0.2s ease, box-shadow 0.2s ease'
+  }}>
+    <div style={{ 
+      position: 'absolute', 
+      top: '-10px', 
+      right: '-10px', 
+      opacity: 0.05,
+      transform: 'rotate(-15deg)'
+    }}>
+      <Icon size={100} color={color} />
+    </div>
+    
+    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ background: `${color}20`, padding: '8px', borderRadius: '10px' }}>
+        <Icon size={20} color={color} />
+      </div>
+      {status && (
+         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color, fontSize: '0.75rem', fontWeight: 600, background: `${color}15`, padding: '4px 10px', borderRadius: '20px' }}>
+           {status === 'active' && <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: color, boxShadow: `0 0 8px ${color}`, animation: 'pulse 1.5s infinite' }} />}
+           {status === 'active' ? 'PROCESSING' : 'IDLE'}
+         </div>
+      )}
+    </div>
+    
+    <div>
+      <div style={{ color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{title}</div>
+      <div style={{ fontSize: '1.8rem', fontWeight: 700, margin: '4px 0', display: 'flex', alignItems: 'baseline', gap: '8px' }}>
+        {loading ? <span style={{ opacity: 0.5 }}>...</span> : value}
+        {subValue && !loading && <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)', fontWeight: 400 }}>{subValue}</span>}
+      </div>
+      
+      {progress > 0 && (
+        <div style={{ marginTop: '8px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', marginBottom: '4px', color: 'var(--text-muted)' }}>
+            <span>Downloading...</span>
+            <span>{progress}%</span>
+          </div>
+          <div style={{ width: '100%', height: '4px', background: 'rgba(255,255,255,0.05)', borderRadius: '2px', overflow: 'hidden' }}>
+            <div style={{ width: `${progress}%`, height: '100%', background: color, transition: 'width 0.3s ease' }} />
+          </div>
+        </div>
+      )}
+    </div>
+  </div>
+);
 
 export default function Dashboard() {
   const { user, logout } = useAuth();
@@ -42,6 +106,10 @@ export default function Dashboard() {
     source: sourceFilter,
     search: debouncedSearch
   });
+
+  // Poll stats every 5 seconds
+  const { data: stats, isLoading: statsLoading } = useSWR('/ingest/stats', fetcher, { refreshInterval: 5000 });
+  const isSyncing = stats?.activeSyncCount > 0 || (stats?.queue?.length + stats?.queue?.running) > 0;
 
   // Poll ledger every 2 seconds
   const { data: ledgerData, mutate } = useSWR(`/ingest/ledger?${queryParams.toString()}`, fetcher, { refreshInterval: 2000 });
@@ -140,6 +208,49 @@ export default function Dashboard() {
             <LogOut size={18} /> Logout
           </button>
         </div>
+      </div>
+
+      <style>{`
+        @keyframes pulse {
+          0% { opacity: 1; transform: scale(1); }
+          50% { opacity: 0.4; transform: scale(1.2); }
+          100% { opacity: 1; transform: scale(1); }
+        }
+      `}</style>
+      
+      {/* Stats Overview Grid */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '20px', marginBottom: '32px' }}>
+        <StatsCard 
+          title="Music Library" 
+          value={stats?.totalMusic} 
+          subValue={formatSize(stats?.totalSize || 0)} 
+          icon={Database} 
+          color="#4e8eff" 
+          loading={statsLoading}
+        />
+        <StatsCard 
+          title="Ingestion Queue" 
+          value={stats?.pending} 
+          status={isSyncing ? 'active' : 'idle'}
+          progress={stats?.downloadProgress}
+          icon={Zap} 
+          color="#ffb34e" 
+          loading={statsLoading}
+        />
+        <StatsCard 
+          title="Manual Action" 
+          value={stats?.actionNeeded} 
+          icon={AlertTriangle} 
+          color={stats?.actionNeeded > 0 ? '#4e8eff' : '#8b92a5'} 
+          loading={statsLoading}
+        />
+        <StatsCard 
+          title="Failed Ingests" 
+          value={stats?.failed} 
+          icon={XCircle} 
+          color={stats?.failed > 0 ? '#ff4e4e' : '#8b92a5'} 
+          loading={statsLoading}
+        />
       </div>
       
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '32px' }}>

@@ -12,7 +12,9 @@
     *   **Tier 1**: Telegram Message ID tracking to prevent re-scanning.
     *   **Tier 2**: SHA-256 Content Hashing to detect identical files across different sources.
 *   **🛠️ Interactive Management**: 
-    *   **Dashboard**: Real-time activity stream and ingestion ledger.
+    *   **System Stats Dashboard**: Real-time grid showing total library size, ingestion progress, and system health metrics.
+    *   **In-flight Progress Tracking**: Real-time percentage bars for active Telegram downloads and discovery feedback.
+    *   **Dashboard**: High-fidelity activity stream and ingestion ledger.
     *   **Granular Sync Control**: Start and **Abort** historical Telegram crawls instantly via a dedicated UI.
     *   **In-app Tag Editor**: Fix missing metadata directly via a modern, glassmorphic UI.
     *   **Self-Healing Ledger**: Automatically cleans up "ghost" records if files are manually deleted from the library.
@@ -160,6 +162,7 @@ Sonargate implements a strict quality-first CI/CD pipeline using **GitHub Action
 
 ## 🗺️ Roadmap
 - [ ] **Multi-user access**: Granular permissions for different librarians.
+- [x] **System Stats Dashboard**: Real-time library metrics and health monitoring.
 - [x] **Stop Sync Button**: Allow aborting long-running historical crawls.
 - [ ] **Export Playlists**: Generate `.m3u` files from ingestion batches.
 - [ ] **AcoustID Support**: Automatic fingerprinting for files without tags.

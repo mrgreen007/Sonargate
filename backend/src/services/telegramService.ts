@@ -4,6 +4,7 @@ import { NewMessage } from "telegram/events";
 import telegramModel from "../models/telegramModel";
 import ledgerModel from "../models/ledgerModel";
 import ingestionQueue from "../queue/ingestionQueue";
+import db from "../models/db";
 import * as path from "path";
 import * as fs from "fs";
 import * as crypto from "crypto";
@@ -16,6 +17,7 @@ const LIBRARY_DIR = path.resolve(__dirname, '../../../library');
 const pendingClients = new Map<string, TelegramClient>();
 let permanentClient: TelegramClient | null = null;
 const activeSyncs = new Set<string>();
+const activeProgress = new Map<string, number>();
 
 const setupListener = (client: TelegramClient) => {
   client.addEventHandler(async (event: any) => {
@@ -70,12 +72,24 @@ const setupListener = (client: TelegramClient) => {
         }
       }
 
+      // 1. Early Registration (Tier 1 Deduplication)
+      const jobId = process.hrtime.bigint().toString() + randomBytes(4).toString('hex');
+      ledgerModel.createPendingJob(jobId, 'TELEGRAM', sourceReference, filename, incomingChatId || null, null, Number(message.document.size));
+      // Explicitly set status to DOWNLOADING (since createPendingJob defaults to PENDING)
+      ledgerModel.updateJobStatus(jobId, 'DOWNLOADING', null, null);
 
       try {
-        const buffer = await client.downloadMedia(message);
+        const buffer = await client.downloadMedia(message, {
+          progressCallback: (received, total) => {
+             if (total) {
+               const progress = Math.round((Number(received) / Number(total)) * 100);
+               activeProgress.set(jobId, progress);
+             }
+          }
+        });
+
         if (buffer) {
-          // Cryptographic Deduplication Phase!
-          // Unify Telegram streams with Local Uploads using identical SHA-256 signatures
+          // Cryptographic Deduplication Phase (Tier 2)!
           const fileHash = crypto.createHash('sha256').update(buffer as Buffer).digest('hex');
           const existing = ledgerModel.checkExistsByHash(fileHash);
           
@@ -91,21 +105,29 @@ const setupListener = (client: TelegramClient) => {
             }
             if (!isGhostRecord) {
                console.log(`[Telegram Listener] Blocked duplicate file perfectly! SHA-256 hash already exists in ${existing.status} status.`);
-               return; // Silently drop the buffer, never writing to disk!
+               ledgerModel.deleteJob(jobId); // Cleanup early registration
+               activeProgress.delete(jobId);
+               return; 
             }
           }
 
           // If clean, proceed to staging
-          const jobId = process.hrtime.bigint().toString() + randomBytes(4).toString('hex');
           const tempPath = path.join(STAGING_DIR, `${jobId}.flac`);
-          
           fs.writeFileSync(tempPath, buffer);
-          ledgerModel.createPendingJob(jobId, 'TELEGRAM', sourceReference, filename, incomingChatId || null, fileHash);
+          
+          // Update ledger to PENDING and fill in the hash
+          // Wait, I should update the method to allow hash update or just call updateStatus
+          // Let's use db direct for hash since updateJobStatus doesn't support it
+          db.prepare("UPDATE ledger SET status = 'PENDING', content_hash = ? WHERE id = ?").run(fileHash, jobId);
+
+          activeProgress.delete(jobId);
           ingestionQueue.push({ jobId, filePath: tempPath, source: 'TELEGRAM' });
           console.log(`[Telegram Listener] Safely ingested and queued job ${jobId}`);
         }
       } catch (err) {
         console.error(`[Telegram Listener] Failed to download media:`, err);
+        ledgerModel.updateJobStatus(jobId, 'FAILED', null, `Download failed: ${err}`);
+        activeProgress.delete(jobId);
       }
     }
   }, new NewMessage({}));
@@ -295,8 +317,28 @@ const telegramService = {
               }
 
               console.log(`[Historical Sync] Discovering historical FLAC: ${filename}...`);
-              const buffer = await permanentClient.downloadMedia(message);
-              if (!buffer) continue;
+              
+              const jobId = process.hrtime.bigint().toString() + randomBytes(4).toString('hex');
+              const tempPath = path.join(STAGING_DIR, `${jobId}.flac`);
+              
+              // 1. Early Registration
+              ledgerModel.createPendingJob(jobId, 'TELEGRAM', sourceReference, filename, channelId, null, Number(message.media.document.size));
+              ledgerModel.updateJobStatus(jobId, 'DOWNLOADING', null, null);
+
+              const buffer = await permanentClient.downloadMedia(message, {
+                progressCallback: (received, total) => {
+                  if (total) {
+                    const progress = Math.round((Number(received) / Number(total)) * 100);
+                    activeProgress.set(jobId, progress);
+                  }
+                }
+              });
+
+              if (!buffer) {
+                ledgerModel.updateJobStatus(jobId, 'FAILED', null, 'Failed to download media buffer');
+                activeProgress.delete(jobId);
+                continue;
+              }
 
               const fileHash = crypto.createHash('sha256').update(buffer as Buffer).digest('hex');
               const existing = ledgerModel.checkExistsByHash(fileHash);
@@ -310,14 +352,19 @@ const telegramService = {
                           isGhostRecord = true;
                       }
                   }
-                  if (!isGhostRecord) continue;
+                  if (!isGhostRecord) {
+                    ledgerModel.deleteJob(jobId); // Cleanup early registration
+                    activeProgress.delete(jobId);
+                    continue;
+                  }
               }
 
-              const jobId = process.hrtime.bigint().toString() + randomBytes(4).toString('hex');
-              const tempPath = path.join(STAGING_DIR, `${jobId}.flac`);
               fs.writeFileSync(tempPath, buffer as Buffer);
             
-              ledgerModel.createPendingJob(jobId, 'TELEGRAM', sourceReference, filename, channelId, fileHash);
+              // Update ledger to PENDING and fill in the hash
+              db.prepare("UPDATE ledger SET status = 'PENDING', content_hash = ? WHERE id = ?").run(fileHash, jobId);
+
+              activeProgress.delete(jobId);
               ingestionQueue.push({ jobId, filePath: tempPath, source: 'TELEGRAM' });
               localCompletedCount++;
             }
@@ -359,6 +406,18 @@ const telegramService = {
         console.error('[Telegram Boot] Failed to restore session.', err);
       }
     }
+  },
+
+  getActiveSyncCount: () => {
+    return activeSyncs.size;
+  },
+
+  getDownloadProgress: () => {
+    if (activeProgress.size === 0) return 0;
+    
+    let total = 0;
+    activeProgress.forEach(p => total += p);
+    return Math.round(total / activeProgress.size);
   }
 };
 

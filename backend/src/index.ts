@@ -25,7 +25,9 @@ app.use(cors({
 
 // Initialize Local SQLite Database Schemas
 console.log('[Init] Bootstrapping Database...');
+const LIBRARY_DIR = path.resolve(__dirname, '../../library');
 initDatabase();
+ledgerModel.backfillFileSizes(LIBRARY_DIR);
 console.log('[Init] Database ready.');
 
 // Resume any stalled PENDING jobs from prior sessions
