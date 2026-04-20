@@ -111,18 +111,37 @@ const ingestionController = {
         return res.status(404).json({ error: 'File not found in staging.' });
       }
 
+      // Fetch job details to get original_filename for heuristics
+      const job = ledgerModel.getJobById(id) as any;
+
       // Use music-metadata to dynamically read the tags easily
       const mm = await import('music-metadata');
       const metadata = await mm.parseFile(filePath);
       
-      return res.json({
-        artist: metadata.common.artist || metadata.common.albumartist || '',
-        album: metadata.common.album || '',
-        title: metadata.common.title || '',
-        track: metadata.common.track?.no ? String(metadata.common.track.no) : '',
-        year: metadata.common.year ? String(metadata.common.year) : '',
-        genre: metadata.common.genre?.length ? metadata.common.genre[0] : ''
-      });
+      let artist = metadata.common.artist || metadata.common.albumartist || '';
+      const album = metadata.common.album || '';
+      let title = metadata.common.title || '';
+      const track = metadata.common.track?.no ? String(metadata.common.track.no) : '';
+      const year = metadata.common.year ? String(metadata.common.year) : '';
+      const genre = metadata.common.genre?.length ? metadata.common.genre[0] : '';
+
+      // Intelligent Pre-filling Heuristics:
+      // If metadata is missing, attempt to extract Artist and Title from the original filename
+      if ((!artist || !title) && job?.original_filename) {
+        const cleanName = job.original_filename.replace(/\.flac$/i, '').trim();
+        
+        // Check for common "Artist - Title" pattern
+        const parts = cleanName.split(' - ');
+        if (parts.length >= 2) {
+          if (!artist) artist = parts[0].trim();
+          if (!title) title = parts.slice(1).join(' - ').trim();
+        } else if (!title) {
+          // Fallback: use whole clean filename as Title
+          title = cleanName;
+        }
+      }
+      
+      return res.json({ artist, album, title, track, year, genre });
     } catch (_err) {
       return res.status(500).json({ error: 'Failed to read tags' });
     }

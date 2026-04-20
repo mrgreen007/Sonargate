@@ -18,7 +18,7 @@ export default function Dashboard() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(20);
+  const [limit, setLimit] = useState(10);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [search, setSearch] = useState('');
@@ -316,6 +316,7 @@ export default function Dashboard() {
                 className="form-select"
                 style={{ width: 'auto', padding: '4px 32px 4px 12px', fontSize: '0.85rem' }}
               >
+                <option value={10}>10</option>
                 <option value={20}>20</option>
                 <option value={50}>50</option>
                 <option value={100}>100</option>

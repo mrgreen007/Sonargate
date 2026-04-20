@@ -21,6 +21,10 @@ const ledgerModel = {
     return db.prepare('SELECT * FROM ledger ORDER BY created_at DESC LIMIT ?').all(limit);
   },
 
+  getJobById: (id: string) => {
+    return db.prepare('SELECT * FROM ledger WHERE id = ?').get(id);
+  },
+
   getFilteredJobs: (limit: number, offset: number, status?: string, source?: string, search?: string) => {
     let query = 'SELECT * FROM ledger WHERE 1=1';
     const params: any[] = [];
