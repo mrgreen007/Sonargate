@@ -35,74 +35,85 @@ const upload = multer({
 });
 
 const ingestionController = {
-  // Expose the multer middleware
-  uploadMiddleware: upload.single('file'),
+  // Expose the multer middleware for bulk uploads (up to 100 files)
+  uploadMiddleware: upload.array('files', 100),
 
   handleLocalUpload: async (req: Request | any, res: Response | any) => {
     try {
-      if (!req.file) {
-        return res.status(400).json({ error: 'No file uploaded' });
+      const files = req.files as Express.Multer.File[];
+      if (!files || files.length === 0) {
+        return res.status(400).json({ error: 'No files uploaded' });
       }
 
-      const filePath = req.file.path;
-      const originalName = req.file.originalname;
+      let queuedCount = 0;
+      let duplicateCount = 0;
+      const jobIds: string[] = [];
 
-      // 1. Calculate File Hash for Deduplication (SHA-256) using a Stream to save RAM
-      const fileHash = await new Promise<string>((resolve, reject) => {
-        const hashSum = crypto.createHash('sha256');
-        const stream = fs.createReadStream(filePath);
-        stream.on('data', chunk => hashSum.update(chunk));
-        stream.on('end', () => resolve(hashSum.digest('hex')));
-        stream.on('error', reject);
-      });
+      for (const file of files) {
+        const filePath = file.path;
+        const originalName = file.originalname;
 
-      // 2. Check Ledger for Duplicates (Cross-Source Deduplication)
-      const existingByRef = ledgerModel.checkExistsByReference(fileHash);
-      const existingByHash = ledgerModel.checkExistsByHash(fileHash);
-      const existing = existingByRef || existingByHash;
+        // 1. Calculate File Hash for Deduplication (SHA-256)
+        const fileHash = await new Promise<string>((resolve, reject) => {
+          const hashSum = crypto.createHash('sha256');
+          const stream = fs.createReadStream(filePath);
+          stream.on('data', chunk => hashSum.update(chunk));
+          stream.on('end', () => resolve(hashSum.digest('hex')));
+          stream.on('error', reject);
+        });
 
-      let isGhostRecord = false;
-      
-      if (existing && existing.status !== 'FAILED') {
-        if (existing.status === 'COMPLETED' && existing.final_path) {
-           // Verify physical existence of the file
-           const absolutePath = path.join(LIBRARY_DIR, existing.final_path.replace('/library/', ''));
-           if (!fs.existsSync(absolutePath)) {
-              console.log(`[Ghost Record Detected] File ${existing.final_path} missing from disk. Evicting dead record to permit clean upload.`);
-              ledgerModel.deleteJob(existing.id);
-              isGhostRecord = true;
-           }
-        }
+        // 2. Check Ledger for Duplicates (Cross-Source)
+        const existingByRef = ledgerModel.checkExistsByReference(fileHash);
+        const existingByHash = ledgerModel.checkExistsByHash(fileHash);
+        const existing = existingByRef || existingByHash;
+
+        let isGhostRecord = false;
         
-        if (!isGhostRecord) {
-           if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-           return res.status(409).json({ error: `Duplicate file detected. Media is currently in ${existing.status} status.` });
+        if (existing && existing.status !== 'FAILED') {
+          if (existing.status === 'COMPLETED' && existing.final_path) {
+             const absolutePath = path.join(LIBRARY_DIR, existing.final_path.replace('/library/', ''));
+             if (!fs.existsSync(absolutePath)) {
+                ledgerModel.deleteJob(existing.id);
+                isGhostRecord = true;
+             }
+          }
+          
+          if (!isGhostRecord) {
+             if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+             duplicateCount++;
+             continue;
+          }
         }
+
+        // 3. Register PENDING task
+        const jobId = path.parse(file.filename).name;
+        ledgerModel.createPendingJob(jobId, 'LOCAL', fileHash, originalName, null, fileHash, file.size);
+        jobIds.push(jobId);
+
+        // 4. Push to Worker Queue
+        ingestionQueue.push({ jobId, filePath, source: 'LOCAL' }).catch(err => {
+          console.error(`Queue Push Error for Job ${jobId}:`, err);
+        });
+
+        queuedCount++;
       }
-
-      // 3. Register PENDING task in Ledger
-      // We use the fileHash as the source_reference for local files
-      const jobId = path.parse(req.file.filename).name; // Using multer's tempId
-      ledgerModel.createPendingJob(jobId, 'LOCAL', fileHash, originalName, null, fileHash, req.file.size);
-
-      // 4. Push job to Worker Queue
-      ingestionQueue.push({ jobId, filePath, source: 'LOCAL' }).catch(err => {
-        console.error(`Queue Push Error for Job ${jobId}:`, err);
-      });
 
       return res.status(202).json({ 
-        message: 'File uploaded to staging successfully and queued for processing.',
-        jobId,
-        hash: fileHash
+        message: `Bulk ingestion complete. Queued: ${queuedCount}, Skipped duplicates: ${duplicateCount}.`,
+        queuedCount,
+        duplicateCount,
+        jobIds
       });
 
     } catch (err) {
-      console.error('Ingestion Error:', err);
-      // Cleanup if failed
-      if (req.file && req.file.path && fs.existsSync(req.file.path)) {
-        fs.unlinkSync(req.file.path);
+      console.error('Bulk Ingestion Error:', err);
+      // Cleanup any remaining files if something crashed
+      if (req.files) {
+        (req.files as any[]).forEach(file => {
+          if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+        });
       }
-      return res.status(500).json({ error: 'Ingestion processing failed' });
+      return res.status(500).json({ error: 'Bulk ingestion processing failed' });
     }
   },
 

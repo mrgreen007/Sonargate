@@ -82,13 +82,15 @@ export default function Settings() {
           <select 
             className="form-select" 
             name="missing_tag_action" 
-            value={settings.missing_tag_action || ''} 
+            value={settings.missing_tag_action || 'manual'} 
             onChange={handleChange}
           >
+            <option value="manual">Hold for Manual Tagging (Recommended)</option>
             <option value="quarantine">Quarantine to /library/Unknown</option>
             <option value="reject">Reject & Delete</option>
             <option value="use_filename">Attempt Extract from Filename</option>
           </select>
+          <small style={{ color: 'var(--text-muted)' }}>Choose 'Hold' to use the built-in Tag Editor for files with missing metadata.</small>
         </div>
 
         <div className="form-group" style={{ marginTop: '24px' }}>

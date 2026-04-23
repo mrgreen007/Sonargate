@@ -40,6 +40,10 @@ const worker = async (task: IngestionTask): Promise<void> => {
   const { jobId, filePath, source: _source } = task;
   
   try {
+    const job = ledgerModel.getJobById(jobId) as any;
+    if (!job) throw new Error(`Job ${jobId} not found in ledger`);
+    const originalFilename = job.original_filename;
+
     // 1. Validate and Parse Metadata
     let metadata;
     try {
@@ -53,9 +57,18 @@ const worker = async (task: IngestionTask): Promise<void> => {
     }
 
     const tags = metadata.common;
+    const format = metadata.format;
     const settings = settingsModel.getAllSettings();
     const missingTagAction = settings['missing_tag_action'] || 'manual';
+    const validationMode = settings['validation_mode'] || 'strict';
     const outputTemplate = settings['output_template'] || '/library/{{artist}}/{{album}}/{{track}} - {{title}}.flac';
+
+    // 1.5 Rigorous Validation (if enabled)
+    if (validationMode === 'strict') {
+       if (!format.bitrate || !format.sampleRate) {
+          throw new Error('Strict Validation Failed: File appears corrupt or is not a high-fidelity FLAC stream.');
+       }
+    }
 
     // Extract tags
     let artist = tags.artist || tags.albumartist;
@@ -66,14 +79,33 @@ const worker = async (task: IngestionTask): Promise<void> => {
     // 2. Handle Missing Tags
     if (!artist || !album || !title) {
       if (missingTagAction === 'manual') {
-        // Halt and mark as ACTION_NEEDED
+        // Halt and mark as ACTION_NEEDED for the Tag Editor
         ledgerModel.updateJobStatus(jobId, 'ACTION_NEEDED', null, 'Missing audio metadata (Artist, Album, or Title). Manual action required.');
         return; // Retain file in staging
+      } else if (missingTagAction === 'use_filename') {
+        const baseName = path.parse(originalFilename).name;
+        // Simple "Artist - Title" parser fallback
+        if (baseName.includes(' - ')) {
+          const parts = baseName.split(' - ');
+          artist = artist || parts[0].trim();
+          title = title || parts[1].trim();
+          album = album || 'Unknown Album';
+        } else {
+          artist = artist || 'Unknown Artist';
+          title = title || baseName;
+          album = album || 'Unknown Album';
+        }
+        trackNo = trackNo || '00';
       } else if (missingTagAction === 'quarantine') {
         artist = artist || 'Unknown Artist';
         album = album || 'Unknown Album';
         title = title || `Unknown Title - ${jobId.substring(0, 8)}`;
         trackNo = trackNo || '00';
+      } else if (missingTagAction === 'reject') {
+        console.log(`[Worker] Rejecting job ${jobId} due to missing metadata.`);
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        ledgerModel.updateJobStatus(jobId, 'FAILED', null, 'Rejected: Missing essential metadata (Artist, Album, or Title)');
+        return;
       } else {
         throw new Error('Missing audio metadata and unhandled missing_tag_action.');
       }
@@ -85,13 +117,12 @@ const worker = async (task: IngestionTask): Promise<void> => {
     const safeTitle = sanitize(title || 'Unknown Title');
     const safeTrack = sanitize(trackNo || '00');
 
-    // 4. Resolve Template
-    // E.g., /library/{{artist}}/{{album}}/{{track}} - {{title}}.flac
+    // 4. Resolve Template (Case-Insensitive Replacement)
     let finalRelativePath = outputTemplate
-      .replace('{{artist}}', safeArtist)
-      .replace('{{album}}', safeAlbum)
-      .replace('{{title}}', safeTitle)
-      .replace('{{track}}', safeTrack);
+      .replace(/{{artist}}/i, safeArtist)
+      .replace(/{{album}}/i, safeAlbum)
+      .replace(/{{title}}/i, safeTitle)
+      .replace(/{{track}}/i, safeTrack);
 
     // Strip leading "/library/" if present since we append to LIBRARY_DIR
     if (finalRelativePath.startsWith('/library/')) {
@@ -107,17 +138,23 @@ const worker = async (task: IngestionTask): Promise<void> => {
         finalRelativePath += '.flac';
     }
 
-    const finalAbsolutePath = getUniquePath(path.join(LIBRARY_DIR, finalRelativePath));
-    const actualRelativePath = path.relative(LIBRARY_DIR, finalAbsolutePath);
-
-    // 5. Build directory and Move
-    const targetDir = path.dirname(finalAbsolutePath);
-    await fs.promises.mkdir(targetDir, { recursive: true });
+    // 5. Final Move to Library (Cross-device safe for SSD -> HDD scenarios)
+    const destinationPath = getUniquePath(path.join(LIBRARY_DIR, finalRelativePath));
+    const actualRelativePath = path.relative(LIBRARY_DIR, destinationPath);
+    const destDir = path.dirname(destinationPath);
+    if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
     
-    // In node, cross-device copy/rename can fail if staging and library are on different drives in docker,
-    // so we copy and unlink to be absolutely safe
-    await fs.promises.copyFile(filePath, finalAbsolutePath);
-    await fs.promises.unlink(filePath);
+    try {
+      await fs.promises.rename(filePath, destinationPath);
+    } catch (err: any) {
+      if (err.code === 'EXDEV') {
+        console.log(`[Worker] Cross-device move detected. Copying file...`);
+        await fs.promises.copyFile(filePath, destinationPath);
+        await fs.promises.unlink(filePath);
+      } else {
+        throw err;
+      }
+    }
 
     // 6. Complete Job
     ledgerModel.updateJobStatus(jobId, 'COMPLETED', `/library/${actualRelativePath.replace(/\\/g, '/')}`, null);

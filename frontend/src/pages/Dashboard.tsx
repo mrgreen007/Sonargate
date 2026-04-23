@@ -130,26 +130,30 @@ export default function Dashboard() {
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleFileUpload(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      handleFileUpload(Array.from(e.dataTransfer.files));
     }
   };
 
   const handleFileSelect = (e: any) => {
-    if (e.target.files && e.target.files[0]) {
-      handleFileUpload(e.target.files[0]);
+    if (e.target.files && e.target.files.length > 0) {
+      handleFileUpload(Array.from(e.target.files));
     }
   };
 
-  const handleFileUpload = async (file: File) => {
-    if (!file.name.toLowerCase().endsWith('.flac')) {
-      toast.error('Only .flac files are supported currently');
+  const handleFileUpload = async (files: File[]) => {
+    const validFiles = files.filter(f => f.name.toLowerCase().endsWith('.flac'));
+    
+    if (validFiles.length === 0) {
+      toast.error('No valid .flac files found');
       return;
     }
 
     setUploading(true);
     const formData = new FormData();
-    formData.append('file', file);
+    validFiles.forEach(file => {
+      formData.append('files', file);
+    });
 
     try {
       const resp = await fetchApi('/ingest/local', {
@@ -280,12 +284,13 @@ export default function Dashboard() {
               ref={fileInputRef} 
               onChange={handleFileSelect} 
               accept=".flac" 
+              multiple
               style={{ display: 'none' }} 
             />
             <UploadCloud size={48} color={isDragging ? 'var(--primary)' : 'var(--text-muted)'} style={{ marginBottom: '16px' }} />
-            <h3 style={{ margin: '0 0 8px 0' }}>{uploading ? 'Uploading...' : 'Upload Local Media'}</h3>
+            <h3 style={{ margin: '0 0 8px 0' }}>{uploading ? 'Processing Batch...' : 'Bulk Upload Media'}</h3>
             <p style={{ color: 'var(--text-muted)', textAlign: 'center', fontSize: '0.9rem' }}>
-              {uploading ? 'Transferring file to /staging volume...' : 'Drag & drop a .flac file or click to browse'}
+              {uploading ? 'Transferring files to staging...' : 'Drag & drop files/folders or click to browse'}
             </p>
           </div>
 
@@ -392,7 +397,16 @@ export default function Dashboard() {
                          (job.final_path || '/staging/...')}
                       </td>
                       <td style={{ padding: '12px 8px', color: 'var(--text-muted)', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
-                        {job.created_at ? new Date(job.created_at).toLocaleDateString() : 'N/A'}
+                        {job.created_at ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                            <span style={{ color: 'var(--text-main)', fontWeight: 500 }}>
+                              {new Date(job.created_at + 'Z').toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                            </span>
+                            <span style={{ fontSize: '0.7rem', opacity: 0.6 }}>
+                              {new Date(job.created_at + 'Z').toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+                            </span>
+                          </div>
+                        ) : 'N/A'}
                       </td>
                       <td style={{ padding: '12px 8px' }}>
                         <button 

@@ -6,21 +6,20 @@
 
 ## 🌟 Key Features
 
-*   **⚡ High-Performance MTProto Ingestion**: Leverages `GramJS` to bypass standard Telegram Bot API limits (20MB), allowing direct chunked downloads of multi-gigabyte files.
+*   **⚡ High-Performance MTProto Ingestion**: Leverages `GramJS` to bypass standard Telegram Bot API limits (20MB), using **Zero-RAM streaming** to download multi-gigabyte files directly to disk.
+*   **📤 Bulk Local Uploads**: Enhanced local ingestion zone supporting **drag-and-drop for multiple files or entire folders** with real-time batch processing feedback.
 *   **📂 Automated Library Organization**: Automatically parses FLAC tags to build a structured folder hierarchy: `/library/{Artist}/{Album}/{Track} - {Title}.flac`.
 *   **🛡️ Multi-Tier Deduplication**: 
-    *   **Tier 1**: Telegram Message ID tracking to prevent re-scanning.
-    *   **Tier 2**: SHA-256 Content Hashing to detect identical files across different sources.
+    *   **Tier 1**: Channel-qualified Telegram Message ID tracking (`tg_{channel}_{id}`) to prevent collisions across sources.
+    *   **Tier 2**: SHA-256 Content Hashing to detect identical files even if they have different names or sources.
 *   **🛠️ Interactive Management**: 
     *   **System Stats Dashboard**: Real-time grid showing total library size, ingestion progress, and system health metrics.
     *   **In-flight Progress Tracking**: Real-time percentage bars for active Telegram downloads and discovery feedback.
-    *   **Dashboard**: High-fidelity activity stream and ingestion ledger.
-    *   **Granular Sync Control**: Start and **Abort** historical Telegram crawls instantly via a dedicated UI.
-    *   **In-app Tag Editor**: Fix missing metadata directly via a modern, glassmorphic UI.
     *   **Self-Healing Ledger**: Automatically cleans up "ghost" records if files are manually deleted from the library.
-*   **📤 Local Web Uploads**: Intuitive drag-and-drop zone for manual library additions.
+    *   **Non-Blocking Startup**: Optimized background initialization ensures the UI and API are available instantly even during complex syncs.
 *   **🛡️ Multi-Layer Security**: JWT-based authentication with `HttpOnly` cookies, strict `SameSite` policies, and confirmation guardrails for all critical system actions.
 *   **🎨 Premium Branding**: Custom-designed visual identity with a modern favicon, high-fidelity polished dropdowns, and a consistent glassmorphic design system.
+*   **💾 Hybrid Storage Optimized**: Built-in logic to handle cross-device transfers, allowing you to use a **fast SSD for staging/hashing** and a large **HDD or NAS for your permanent library**.
 
 ---
 
@@ -164,6 +163,8 @@ Sonargate implements a strict quality-first CI/CD pipeline using **GitHub Action
 - [ ] **Multi-user access**: Granular permissions for different librarians.
 - [x] **System Stats Dashboard**: Real-time library metrics and health monitoring.
 - [x] **Stop Sync Button**: Allow aborting long-running historical crawls.
+- [x] **Bulk Local Ingestion**: Support for multiple file/folder drag-and-drop.
+- [x] **Zero-RAM Ingestion**: Streaming binary downloads for high-fidelity audio.
 - [ ] **Export Playlists**: Generate `.m3u` files from ingestion batches.
 - [ ] **AcoustID Support**: Automatic fingerprinting for files without tags.
 
