@@ -56,8 +56,11 @@ const ingestionController = {
         stream.on('error', reject);
       });
 
-      // 2. Check Ledger for Duplicates
-      const existing = ledgerModel.checkExistsByReference(fileHash);
+      // 2. Check Ledger for Duplicates (Cross-Source Deduplication)
+      const existingByRef = ledgerModel.checkExistsByReference(fileHash);
+      const existingByHash = ledgerModel.checkExistsByHash(fileHash);
+      const existing = existingByRef || existingByHash;
+
       let isGhostRecord = false;
       
       if (existing && existing.status !== 'FAILED') {

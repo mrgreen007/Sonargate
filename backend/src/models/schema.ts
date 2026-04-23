@@ -68,6 +68,19 @@ const initDatabase = () => {
     try {
       db.exec(`ALTER TABLE ledger ADD COLUMN file_size INTEGER;`);
     } catch(_e) { /* column might already exist */ }
+
+    // Migration: Update old Telegram source_reference to new format tg_{channel}_{id}
+    try {
+      db.exec(`
+        UPDATE ledger 
+        SET source_reference = 'tg_' || source_channel || '_' || substr(source_reference, 4) 
+        WHERE source_type = 'TELEGRAM' 
+        AND source_reference NOT LIKE 'tg_%\\_%' ESCAPE '\\'
+        AND source_channel IS NOT NULL;
+      `);
+    } catch(err) {
+      console.error("[Migration] Failed to update Telegram references:", err);
+    }
   });
 
   runInit();

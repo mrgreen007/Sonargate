@@ -1,6 +1,5 @@
 import { Request, Response } from 'express';
 import * as path from 'path';
-import * as fs from 'fs';
 import telegramService from '../services/telegramService';
 import telegramModel from '../models/telegramModel';
 import ledgerModel from '../models/ledgerModel';
@@ -17,17 +16,11 @@ const telegramController = {
       if (config && config.active_channels) {
          try {
              const channels = JSON.parse(config.active_channels);
+             
+             // Centralized Ghost Record Cleanup
+             ledgerModel.cleanupGhostRecords(LIBRARY_DIR);
+
              enrichedChannels = channels.map((ch: any) => {
-                 // Ghost cleanup: mark COMPLETED entries as MISSING if files are gone
-                 const completedJobs = ledgerModel.getCompletedJobsForChannel(ch.channelId);
-                 for (const job of completedJobs) {
-                   if (job.final_path) {
-                     const absolutePath = path.join(LIBRARY_DIR, job.final_path.replace('/library/', ''));
-                     if (!fs.existsSync(absolutePath)) {
-                       ledgerModel.updateJobStatus(job.id, 'MISSING', job.final_path, 'File deleted from library');
-                     }
-                   }
-                 }
                  return {
                      ...ch,
                      completedCount: ledgerModel.getCompletedCountForChannel(ch.channelId),

@@ -23,6 +23,13 @@ const ledgerModel = {
     stmt.run(status, finalPath, errorReason, id);
   },
 
+  updateJobWithHash: (id: string, contentHash: string, status: string = 'PENDING') => {
+    const stmt = db.prepare(`
+      UPDATE ledger SET content_hash = ?, status = ? WHERE id = ?
+    `);
+    stmt.run(contentHash, status, id);
+  },
+
   getRecentJobs: (limit: number = 100) => {
     return db.prepare('SELECT * FROM ledger ORDER BY created_at DESC LIMIT ?').all(limit);
   },
@@ -101,6 +108,27 @@ const ledgerModel = {
       WHERE source_channel = ? AND status = 'COMPLETED'
     `).get(channelId) as any;
     return row.count;
+  },
+
+  cleanupGhostRecords: (libraryDir: string) => {
+    const completedJobs = db.prepare("SELECT id, final_path FROM ledger WHERE status = 'COMPLETED'").all() as any[];
+    let cleaned = 0;
+
+    for (const job of completedJobs) {
+      if (job.final_path) {
+        const absolutePath = path.join(libraryDir, job.final_path.replace('/library/', ''));
+        if (!fs.existsSync(absolutePath)) {
+          const stmt = db.prepare("UPDATE ledger SET status = 'MISSING', error_reason = 'File deleted from library' WHERE id = ?");
+          stmt.run(job.id);
+          cleaned++;
+        }
+      }
+    }
+    
+    if (cleaned > 0) {
+       console.log(`[Ledger] Ghost Cleanup: Marked ${cleaned} missing files as MISSING.`);
+    }
+    return cleaned;
   },
 
   getCompletedJobsForChannel: (channelId: string): any[] => {

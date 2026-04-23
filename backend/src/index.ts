@@ -28,6 +28,7 @@ console.log('[Init] Bootstrapping Database...');
 const LIBRARY_DIR = path.resolve(__dirname, '../../library');
 initDatabase();
 ledgerModel.backfillFileSizes(LIBRARY_DIR);
+ledgerModel.cleanupGhostRecords(LIBRARY_DIR);
 console.log('[Init] Database ready.');
 
 // Resume any stalled PENDING jobs from prior sessions
@@ -68,7 +69,11 @@ if (process.env.NODE_ENV === 'production') {
 
 // Start Server
 (async () => {
-  await telegramService.bootListener();
+  // Boot Telegram in background (non-blocking)
+  telegramService.bootListener().catch(err => {
+    console.error('[Telegram Boot] Delayed connection failed:', err);
+  });
+
   app.listen(PORT, () => {
     console.log(`Sonargate Backend listening on port ${PORT}`);
   });

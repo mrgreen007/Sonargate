@@ -22,6 +22,20 @@ interface IngestionTask {
   source: 'LOCAL' | 'TELEGRAM';
 }
 
+const getUniquePath = (basePath: string): string => {
+  if (!fs.existsSync(basePath)) return basePath;
+  
+  const ext = path.extname(basePath);
+  const base = basePath.slice(0, -ext.length);
+  let counter = 1;
+  
+  while (fs.existsSync(`${base} (${counter})${ext}`)) {
+    counter++;
+  }
+  
+  return `${base} (${counter})${ext}`;
+};
+
 const worker = async (task: IngestionTask): Promise<void> => {
   const { jobId, filePath, source: _source } = task;
   
@@ -93,7 +107,8 @@ const worker = async (task: IngestionTask): Promise<void> => {
         finalRelativePath += '.flac';
     }
 
-    const finalAbsolutePath = path.join(LIBRARY_DIR, finalRelativePath);
+    const finalAbsolutePath = getUniquePath(path.join(LIBRARY_DIR, finalRelativePath));
+    const actualRelativePath = path.relative(LIBRARY_DIR, finalAbsolutePath);
 
     // 5. Build directory and Move
     const targetDir = path.dirname(finalAbsolutePath);
@@ -105,7 +120,7 @@ const worker = async (task: IngestionTask): Promise<void> => {
     await fs.promises.unlink(filePath);
 
     // 6. Complete Job
-    ledgerModel.updateJobStatus(jobId, 'COMPLETED', `/library/${finalRelativePath.replace(/\\/g, '/')}`, null);
+    ledgerModel.updateJobStatus(jobId, 'COMPLETED', `/library/${actualRelativePath.replace(/\\/g, '/')}`, null);
 
   } catch (err: any) {
     console.error(`Ingestion Queue Error (Job ${jobId}):`, err);

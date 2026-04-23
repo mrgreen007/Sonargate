@@ -4,7 +4,6 @@ import { NewMessage } from "telegram/events";
 import telegramModel from "../models/telegramModel";
 import ledgerModel from "../models/ledgerModel";
 import ingestionQueue from "../queue/ingestionQueue";
-import db from "../models/db";
 import * as path from "path";
 import * as fs from "fs";
 import * as crypto from "crypto";
@@ -52,7 +51,7 @@ const setupListener = (client: TelegramClient) => {
 
     // Is it a FLAC document?
     if (message.document && message.document.mimeType === "audio/flac") {
-      const sourceReference = `tg_${message.id}`;
+      const sourceReference = `tg_${incomingChatId}_${message.id}`;
       
       // Duplicate Check via Ledger reference
       const existing = ledgerModel.checkExistsByReference(sourceReference);
@@ -78,8 +77,11 @@ const setupListener = (client: TelegramClient) => {
       // Explicitly set status to DOWNLOADING (since createPendingJob defaults to PENDING)
       ledgerModel.updateJobStatus(jobId, 'DOWNLOADING', null, null);
 
+      const tempPath = path.join(STAGING_DIR, `${jobId}.flac`);
+      
       try {
-        const buffer = await client.downloadMedia(message, {
+        await client.downloadMedia(message, {
+          outputFile: tempPath,
           progressCallback: (received, total) => {
              if (total) {
                const progress = Math.round((Number(received) / Number(total)) * 100);
@@ -88,42 +90,43 @@ const setupListener = (client: TelegramClient) => {
           }
         });
 
-        if (buffer) {
-          // Cryptographic Deduplication Phase (Tier 2)!
-          const fileHash = crypto.createHash('sha256').update(buffer as Buffer).digest('hex');
-          const existing = ledgerModel.checkExistsByHash(fileHash);
-          
-          let isGhostRecord = false;
-          if (existing && existing.status !== 'FAILED') {
-            if (existing.status === 'COMPLETED' && existing.final_path) {
-              const absolutePath = path.join(LIBRARY_DIR, existing.final_path.replace('/library/', ''));
-              if (!fs.existsSync(absolutePath)) {
-                 console.log(`[Ghost Record Detected - Telegram] File ${existing.final_path} missing from disk. Permitting clean ingestion.`);
-                 ledgerModel.deleteJob(existing.id);
-                 isGhostRecord = true;
-              }
-            }
-            if (!isGhostRecord) {
-               console.log(`[Telegram Listener] Blocked duplicate file perfectly! SHA-256 hash already exists in ${existing.status} status.`);
-               ledgerModel.deleteJob(jobId); // Cleanup early registration
-               activeProgress.delete(jobId);
-               return; 
+        // Calculate File Hash for Deduplication (SHA-256) via Stream
+        const fileHash = await new Promise<string>((resolve, reject) => {
+          const hashSum = crypto.createHash('sha256');
+          const stream = fs.createReadStream(tempPath);
+          stream.on('data', chunk => hashSum.update(chunk));
+          stream.on('end', () => resolve(hashSum.digest('hex')));
+          stream.on('error', reject);
+        });
+
+        // Cryptographic Deduplication Phase (Tier 2)!
+        const existing = ledgerModel.checkExistsByHash(fileHash);
+        
+        let isGhostRecord = false;
+        if (existing && existing.status !== 'FAILED') {
+          if (existing.status === 'COMPLETED' && existing.final_path) {
+            const absolutePath = path.join(LIBRARY_DIR, existing.final_path.replace('/library/', ''));
+            if (!fs.existsSync(absolutePath)) {
+                console.log(`[Ghost Record Detected - Telegram] File ${existing.final_path} missing from disk. Permitting clean ingestion.`);
+                ledgerModel.deleteJob(existing.id);
+                isGhostRecord = true;
             }
           }
-
-          // If clean, proceed to staging
-          const tempPath = path.join(STAGING_DIR, `${jobId}.flac`);
-          fs.writeFileSync(tempPath, buffer);
-          
-          // Update ledger to PENDING and fill in the hash
-          // Wait, I should update the method to allow hash update or just call updateStatus
-          // Let's use db direct for hash since updateJobStatus doesn't support it
-          db.prepare("UPDATE ledger SET status = 'PENDING', content_hash = ? WHERE id = ?").run(fileHash, jobId);
-
-          activeProgress.delete(jobId);
-          ingestionQueue.push({ jobId, filePath: tempPath, source: 'TELEGRAM' });
-          console.log(`[Telegram Listener] Safely ingested and queued job ${jobId}`);
+          if (!isGhostRecord) {
+              console.log(`[Telegram Listener] Blocked duplicate file perfectly! SHA-256 hash already exists in ${existing.status} status.`);
+              if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath); // Cleanup the temp file we just downloaded
+              ledgerModel.deleteJob(jobId); // Cleanup early registration
+              activeProgress.delete(jobId);
+              return; 
+          }
         }
+
+        // Update ledger to PENDING and fill in the hash
+        ledgerModel.updateJobWithHash(jobId, fileHash, 'PENDING');
+
+        activeProgress.delete(jobId);
+        ingestionQueue.push({ jobId, filePath: tempPath, source: 'TELEGRAM' });
+        console.log(`[Telegram Listener] Safely ingested and queued job ${jobId}`);
       } catch (err) {
         console.error(`[Telegram Listener] Failed to download media:`, err);
         ledgerModel.updateJobStatus(jobId, 'FAILED', null, `Download failed: ${err}`);
@@ -216,29 +219,8 @@ const telegramService = {
         console.log(`[Historical Sync] Starting deep sync for ${channelConfig.title || channelId}...`);
         activeSyncs.add(channelId.toString());
         
-        // Ghost Record Cleanup: purge ledger entries whose files no longer exist on disk
-        const completedJobs = ledgerModel.getCompletedJobsForChannel(channelId);
-        let ghostsRemoved = 0;
-        for (const job of completedJobs) {
-          if (job.final_path) {
-            const absolutePath = path.join(LIBRARY_DIR, job.final_path.replace('/library/', ''));
-            if (!fs.existsSync(absolutePath)) {
-              ledgerModel.deleteJob(job.id);
-              ghostsRemoved++;
-            }
-          }
-        }
-        
-        // Also purge any entries already marked MISSING (by getLedger's ghost detection)
-        const missingJobs = ledgerModel.getMissingJobsForChannel(channelId);
-        for (const job of missingJobs) {
-          ledgerModel.deleteJob(job.id);
-          ghostsRemoved++;
-        }
-        
-        if (ghostsRemoved > 0) {
-          console.log(`[Historical Sync] Purged ${ghostsRemoved} ghost/missing records.`);
-        }
+        // Ghost Record Cleanup (Centralized)
+        ledgerModel.cleanupGhostRecords(LIBRARY_DIR);
 
         let localCompletedCount = ledgerModel.getCompletedCountForChannel(channelId);
         const limit = channelConfig.limit || 0; // 0 = unlimited
@@ -308,7 +290,7 @@ const telegramService = {
             if (!activeSyncs.has(channelId.toString())) break;
 
             if (message.media?.document && message.media.document.mimeType === "audio/flac") {
-              const sourceReference = `tg_${message.id}`;
+              const sourceReference = `tg_${channelId}_${message.id}`;
               if (ledgerModel.checkExistsByReference(sourceReference)) continue;
               
               let filename = 'telegram_audio.flac';
@@ -325,48 +307,56 @@ const telegramService = {
               ledgerModel.createPendingJob(jobId, 'TELEGRAM', sourceReference, filename, channelId, null, Number(message.media.document.size));
               ledgerModel.updateJobStatus(jobId, 'DOWNLOADING', null, null);
 
-              const buffer = await permanentClient.downloadMedia(message, {
-                progressCallback: (received, total) => {
-                  if (total) {
-                    const progress = Math.round((Number(received) / Number(total)) * 100);
-                    activeProgress.set(jobId, progress);
+              try {
+                await permanentClient.downloadMedia(message, {
+                  outputFile: tempPath,
+                  progressCallback: (received, total) => {
+                    if (total) {
+                      const progress = Math.round((Number(received) / Number(total)) * 100);
+                      activeProgress.set(jobId, progress);
+                    }
                   }
+                });
+
+                // Calculate File Hash via Stream
+                const fileHash = await new Promise<string>((resolve, reject) => {
+                  const hashSum = crypto.createHash('sha256');
+                  const stream = fs.createReadStream(tempPath);
+                  stream.on('data', chunk => hashSum.update(chunk));
+                  stream.on('end', () => resolve(hashSum.digest('hex')));
+                  stream.on('error', reject);
+                });
+
+                const existing = ledgerModel.checkExistsByHash(fileHash);
+                
+                let isGhostRecord = false;
+                if (existing && existing.status !== 'FAILED') {
+                    if (existing.status === 'COMPLETED' && existing.final_path) {
+                        const absolutePath = path.join(LIBRARY_DIR, existing.final_path.replace('/library/', ''));
+                        if (!fs.existsSync(absolutePath)) {
+                            ledgerModel.deleteJob(existing.id);
+                            isGhostRecord = true;
+                        }
+                    }
+                    if (!isGhostRecord) {
+                      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+                      ledgerModel.deleteJob(jobId); // Cleanup early registration
+                      activeProgress.delete(jobId);
+                      continue;
+                    }
                 }
-              });
-
-              if (!buffer) {
-                ledgerModel.updateJobStatus(jobId, 'FAILED', null, 'Failed to download media buffer');
-                activeProgress.delete(jobId);
-                continue;
-              }
-
-              const fileHash = crypto.createHash('sha256').update(buffer as Buffer).digest('hex');
-              const existing = ledgerModel.checkExistsByHash(fileHash);
               
-              let isGhostRecord = false;
-              if (existing && existing.status !== 'FAILED') {
-                  if (existing.status === 'COMPLETED' && existing.final_path) {
-                      const absolutePath = path.join(LIBRARY_DIR, existing.final_path.replace('/library/', ''));
-                      if (!fs.existsSync(absolutePath)) {
-                          ledgerModel.deleteJob(existing.id);
-                          isGhostRecord = true;
-                      }
-                  }
-                  if (!isGhostRecord) {
-                    ledgerModel.deleteJob(jobId); // Cleanup early registration
-                    activeProgress.delete(jobId);
-                    continue;
-                  }
+                // Update ledger to PENDING and fill in the hash
+                ledgerModel.updateJobWithHash(jobId, fileHash, 'PENDING');
+
+                activeProgress.delete(jobId);
+                ingestionQueue.push({ jobId, filePath: tempPath, source: 'TELEGRAM' });
+                localCompletedCount++;
+              } catch (downloadErr) {
+                console.error(`[Historical Sync] Failed to download ${filename}:`, downloadErr);
+                ledgerModel.updateJobStatus(jobId, 'FAILED', null, `Download failed: ${downloadErr}`);
+                activeProgress.delete(jobId);
               }
-
-              fs.writeFileSync(tempPath, buffer as Buffer);
-            
-              // Update ledger to PENDING and fill in the hash
-              db.prepare("UPDATE ledger SET status = 'PENDING', content_hash = ? WHERE id = ?").run(fileHash, jobId);
-
-              activeProgress.delete(jobId);
-              ingestionQueue.push({ jobId, filePath: tempPath, source: 'TELEGRAM' });
-              localCompletedCount++;
             }
           }
 
