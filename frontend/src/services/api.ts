@@ -37,3 +37,40 @@ export const fetchApi = async (endpoint: string, options: any = {}) => {
 
   return data;
 };
+
+export const uploadWithProgress = (endpoint: string, formData: FormData, onProgress: (percent: number) => void): Promise<any> => {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const url = `${API_BASE}${endpoint}`;
+    
+    xhr.open('POST', url, true);
+    xhr.withCredentials = true;
+    
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        const percentComplete = Math.round((event.loaded / event.total) * 100);
+        onProgress(percentComplete);
+      }
+    };
+    
+    xhr.onload = () => {
+      let data;
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch (err) {
+        data = null;
+      }
+      
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data);
+      } else {
+        const errorMsg = data?.error || xhr.statusText || 'Upload failed';
+        reject(new Error(errorMsg));
+      }
+    };
+    
+    xhr.onerror = () => reject(new Error('Network error during upload'));
+    
+    xhr.send(formData);
+  });
+};
