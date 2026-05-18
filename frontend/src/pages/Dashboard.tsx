@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { fetchApi } from '../services/api';
+import { fetchApi, uploadWithProgress } from '../services/api';
 import useSWR from 'swr';
 import { LogOut, Activity, Settings as SettingsIcon, UploadCloud, FileAudio, CheckCircle, XCircle, Clock, AlertTriangle, Edit2, Trash2, Database, TrendingUp, HardDrive, Zap } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -77,6 +77,7 @@ export default function Dashboard() {
   const { user, logout } = useAuth();
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [editingJob, setEditingJob] = useState<string | null>(null);
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -150,15 +151,15 @@ export default function Dashboard() {
     }
 
     setUploading(true);
+    setUploadProgress(0);
     const formData = new FormData();
     validFiles.forEach(file => {
       formData.append('files', file);
     });
 
     try {
-      const resp = await fetchApi('/ingest/local', {
-        method: 'POST',
-        body: formData
+      const resp = await uploadWithProgress('/ingest/local', formData, (percent) => {
+        setUploadProgress(percent);
       });
       toast.success(resp.message);
       mutate(); // Immediately refresh ledger SWR cache
@@ -166,6 +167,7 @@ export default function Dashboard() {
       toast.error(err.message || 'Upload failed');
     } finally {
       setUploading(false);
+      setUploadProgress(0);
       if (fileInputRef.current) fileInputRef.current.value = ''; // reset
     }
   };
@@ -289,9 +291,20 @@ export default function Dashboard() {
             />
             <UploadCloud size={48} color={isDragging ? 'var(--primary)' : 'var(--text-muted)'} style={{ marginBottom: '16px' }} />
             <h3 style={{ margin: '0 0 8px 0' }}>{uploading ? 'Processing Batch...' : 'Bulk Upload Media'}</h3>
-            <p style={{ color: 'var(--text-muted)', textAlign: 'center', fontSize: '0.9rem' }}>
+            <p style={{ color: 'var(--text-muted)', textAlign: 'center', fontSize: '0.9rem', marginBottom: uploading && uploadProgress > 0 ? '16px' : '0' }}>
               {uploading ? 'Transferring files to staging...' : 'Drag & drop files/folders or click to browse'}
             </p>
+            {uploading && uploadProgress > 0 && (
+              <div style={{ width: '80%', maxWidth: '300px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', marginBottom: '4px', color: 'var(--text-muted)' }}>
+                  <span>Uploading...</span>
+                  <span>{uploadProgress}%</span>
+                </div>
+                <div style={{ width: '100%', height: '6px', background: 'rgba(255,255,255,0.05)', borderRadius: '3px', overflow: 'hidden' }}>
+                  <div style={{ width: `${uploadProgress}%`, height: '100%', background: 'var(--primary)', transition: 'width 0.2s ease' }} />
+                </div>
+              </div>
+            )}
           </div>
 
           {/* --- Integrations Pane --- */}
