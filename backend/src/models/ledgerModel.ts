@@ -86,6 +86,21 @@ const ledgerModel = {
     return db.prepare("SELECT * FROM ledger WHERE status = 'PENDING'").all();
   },
 
+  getDownloadingFlacapiJobs: (): any[] => {
+    return db.prepare("SELECT * FROM ledger WHERE status = 'DOWNLOADING' AND source_type = 'FLACAPI'").all();
+  },
+
+  getActiveFlacapiJobs: (): any[] => {
+    return db.prepare("SELECT * FROM ledger WHERE status IN ('DOWNLOADING', 'PENDING') AND source_type = 'FLACAPI'").all();
+  },
+
+  updateJobAfterDownload: (id: string, contentHash: string, fileSize: number, originalFilename: string, status: string) => {
+    const stmt = db.prepare(`
+      UPDATE ledger SET content_hash = ?, file_size = ?, original_filename = ?, status = ? WHERE id = ?
+    `);
+    stmt.run(contentHash, fileSize, originalFilename, status, id);
+  },
+
   checkExistsByReference: (sourceReference: string): any => {
     const row = db.prepare('SELECT id, status, final_path FROM ledger WHERE source_reference = ?').get(sourceReference);
     return row;

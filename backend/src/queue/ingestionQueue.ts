@@ -2,6 +2,7 @@ import fastq from 'fastq';
 import sanitize from 'sanitize-filename';
 import path from 'path';
 import fs from 'fs';
+import { exec } from 'child_process';
 import ledgerModel from '../models/ledgerModel';
 import settingsModel from '../models/settingsModel';
 import * as mm from 'music-metadata';
@@ -19,7 +20,7 @@ if (!fs.existsSync(LIBRARY_DIR)) {
 interface IngestionTask {
   jobId: string;
   filePath: string;
-  source: 'LOCAL' | 'TELEGRAM';
+  source: 'LOCAL' | 'TELEGRAM' | 'FLACAPI';
 }
 
 const getUniquePath = (basePath: string): string => {
@@ -54,6 +55,31 @@ const worker = async (task: IngestionTask): Promise<void> => {
 
     if (!metadata.format || !metadata.format.container) {
       throw new Error('Invalid audio file format');
+    }
+
+    let currentFilePath = filePath;
+
+    // Check if it's m4a/ALAC and convert
+    if (path.extname(currentFilePath).toLowerCase() === '.m4a') {
+      if (metadata.format.codec !== 'ALAC') {
+        throw new Error(`m4a file is not ALAC (true lossless). Codec found: ${metadata.format.codec}. Only lossless audio is allowed.`);
+      }
+      
+      console.log(`[Worker] Converting ALAC m4a to FLAC: ${currentFilePath}`);
+      const flacPath = currentFilePath.replace(/\.m4a$/i, '.flac');
+      
+      await new Promise((resolve, reject) => {
+        exec(`ffmpeg -y -i "${currentFilePath}" -acodec flac "${flacPath}"`, (err: any) => {
+          if (err) reject(err);
+          else resolve(null);
+        });
+      });
+      
+      if (fs.existsSync(currentFilePath)) fs.unlinkSync(currentFilePath);
+      currentFilePath = flacPath;
+      
+      // Re-parse metadata from the new FLAC file since ffmpeg copied it
+      metadata = await mm.parseFile(currentFilePath, { duration: true });
     }
 
     const tags = metadata.common;
@@ -103,7 +129,7 @@ const worker = async (task: IngestionTask): Promise<void> => {
         trackNo = trackNo || '00';
       } else if (missingTagAction === 'reject') {
         console.log(`[Worker] Rejecting job ${jobId} due to missing metadata.`);
-        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        if (fs.existsSync(currentFilePath)) fs.unlinkSync(currentFilePath);
         ledgerModel.updateJobStatus(jobId, 'FAILED', null, 'Rejected: Missing essential metadata (Artist, Album, or Title)');
         return;
       } else {
@@ -145,12 +171,12 @@ const worker = async (task: IngestionTask): Promise<void> => {
     if (!fs.existsSync(destDir)) fs.mkdirSync(destDir, { recursive: true });
     
     try {
-      await fs.promises.rename(filePath, destinationPath);
+      await fs.promises.rename(currentFilePath, destinationPath);
     } catch (err: any) {
       if (err.code === 'EXDEV') {
         console.log(`[Worker] Cross-device move detected. Copying file...`);
-        await fs.promises.copyFile(filePath, destinationPath);
-        await fs.promises.unlink(filePath);
+        await fs.promises.copyFile(currentFilePath, destinationPath);
+        await fs.promises.unlink(currentFilePath);
       } else {
         throw err;
       }

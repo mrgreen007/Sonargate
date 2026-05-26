@@ -8,7 +8,8 @@ export default function Settings() {
   const [settings, setSettings] = useState({
     output_template: '',
     missing_tag_action: '',
-    validation_mode: ''
+    validation_mode: '',
+    flacapi_endpoint: ''
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -104,6 +105,18 @@ export default function Settings() {
             <option value="strict">Strict (Reject corrupt/fake FLAC)</option>
             <option value="lenient">Lenient (Allow if readable)</option>
           </select>
+        </div>
+
+        <div className="form-group" style={{ marginTop: '24px' }}>
+          <label className="form-label">Flacapi Service URL</label>
+          <input 
+            className="form-input" 
+            name="flacapi_endpoint" 
+            value={settings.flacapi_endpoint || ''} 
+            onChange={handleChange} 
+            placeholder="http://localhost:8082"
+          />
+          <small style={{ color: 'var(--text-muted)' }}>Configure this to enable direct FLAC search and downloads from the Dashboard.</small>
         </div>
 
         <div style={{ marginTop: '32px', display: 'flex', justifyContent: 'flex-end' }}>

@@ -16,7 +16,7 @@ const settingsController = {
     try {
       const updates = req.body; // Expecting { key1: val1, key2: val2 }
       
-      const allowedKeys = ['output_template', 'missing_tag_action', 'validation_mode'];
+      const allowedKeys = ['output_template', 'missing_tag_action', 'validation_mode', 'flacapi_endpoint'];
       
       for (const [key, value] of Object.entries(updates)) {
         if (allowedKeys.includes(key)) {
