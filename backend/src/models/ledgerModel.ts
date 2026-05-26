@@ -94,15 +94,27 @@ const ledgerModel = {
     return db.prepare("SELECT * FROM ledger WHERE status IN ('DOWNLOADING', 'PENDING') AND source_type = 'FLACAPI'").all();
   },
 
-  updateJobAfterDownload: (id: string, contentHash: string, fileSize: number, originalFilename: string, status: string) => {
+  updateJobAfterDownload: (id: string, contentHash: string, fileSize: number, originalFilename: string, status: string, isrc: string | null = null) => {
     const stmt = db.prepare(`
-      UPDATE ledger SET content_hash = ?, file_size = ?, original_filename = ?, status = ? WHERE id = ?
+      UPDATE ledger 
+      SET content_hash = ?, file_size = ?, original_filename = ?, status = ?, source_reference = COALESCE(?, source_reference) 
+      WHERE id = ?
     `);
-    stmt.run(contentHash, fileSize, originalFilename, status, id);
+    stmt.run(contentHash, fileSize, originalFilename, status, isrc, id);
   },
 
   checkExistsByReference: (sourceReference: string): any => {
     const row = db.prepare('SELECT id, status, final_path FROM ledger WHERE source_reference = ?').get(sourceReference);
+    return row;
+  },
+
+  checkExistsByIsrc: (isrc: string): any => {
+    const row = db.prepare(`
+      SELECT id, status, final_path 
+      FROM ledger 
+      WHERE source_reference = ? 
+         OR (original_filename = ? AND status IN ('DOWNLOADING', 'PENDING'))
+    `).get(isrc, `ISRC: ${isrc}`);
     return row;
   },
 

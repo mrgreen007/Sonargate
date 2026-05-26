@@ -63,8 +63,7 @@ const flacapiController = {
       }
 
       // Check Duplicates in Ledger before initiating download
-      const existingByRef = ledgerModel.checkExistsByReference(isrc);
-      const existing = existingByRef;
+      const existing = ledgerModel.checkExistsByIsrc(isrc);
 
       if (existing && existing.status !== 'FAILED') {
         return res.status(409).json({ error: 'File with this ISRC is already being processed or exists in the library.' });

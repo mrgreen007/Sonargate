@@ -174,15 +174,21 @@ const flacapiService = {
         }
       }
 
-      // Rename temp file to UUID + correct extension in STAGING_DIR
+       // Rename temp file to UUID + correct extension in STAGING_DIR
       const ext = path.extname(originalFilename) || '.flac';
       const finalStagingPath = path.join(STAGING_DIR, `${job.id}${ext}`);
       
       fs.renameSync(tempPath, finalStagingPath);
       const stats = fs.statSync(finalStagingPath);
 
+      // Extract ISRC from original_filename placeholder if present to store it in source_reference permanently
+      let isrc: string | null = null;
+      if (job.original_filename && job.original_filename.startsWith('ISRC: ')) {
+        isrc = job.original_filename.substring('ISRC: '.length);
+      }
+
       // Update Ledger entry and queue for ingestion worker
-      ledgerModel.updateJobAfterDownload(job.id, fileHash, stats.size, originalFilename, 'PENDING');
+      ledgerModel.updateJobAfterDownload(job.id, fileHash, stats.size, originalFilename, 'PENDING', isrc);
       
       ingestionQueue.push({ jobId: job.id, filePath: finalStagingPath, source: 'FLACAPI' }).catch(err => {
         console.error(`Queue Push Error for Job ${job.id}:`, err);
