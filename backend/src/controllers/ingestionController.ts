@@ -6,6 +6,7 @@ import fs from 'fs';
 import ledgerModel from '../models/ledgerModel';
 import ingestionQueue from '../queue/ingestionQueue';
 import telegramService from '../services/telegramService';
+import flacapiService from '../services/flacapiService';
 
 // Resolve host-mapped staging directory
 const STAGING_DIR = path.resolve(__dirname, '../../../staging');
@@ -242,17 +243,40 @@ const ingestionController = {
   getStats: (_req: Request | any, res: Response | any) => {
     try {
       const ledgerStats = ledgerModel.getSystemStats();
-      const activeSyncCount = telegramService.getActiveSyncCount();
-      const downloadProgress = telegramService.getDownloadProgress();
+      
+      const tgSyncCount = telegramService.getActiveSyncCount();
+      const flacapiSyncCount = flacapiService.getActiveSyncCount();
+      const activeSyncCount = tgSyncCount + flacapiSyncCount;
+
+      const tgProgress = telegramService.getDownloadProgress();
+      const flacapiProgress = flacapiService.getDownloadProgress();
+      
+      let downloadProgress = 0;
+      let activeCount = 0;
+      
+      if (tgSyncCount > 0 || tgProgress > 0) {
+        downloadProgress += tgProgress;
+        activeCount++;
+      }
+      if (flacapiSyncCount > 0 || flacapiProgress > 0) {
+        downloadProgress += flacapiProgress;
+        activeCount++;
+      }
+      if (activeCount > 0) {
+        downloadProgress = Math.round(downloadProgress / activeCount);
+      }
       
       // Get internal fastq state for "Sync in progress" logic
       const queueLength = (ingestionQueue as any).length();
       const queueRunning = (ingestionQueue as any).running();
       
+      const activeDownloads = flacapiService.getProgressMap();
+
       res.json({
         ...ledgerStats,
         activeSyncCount,
         downloadProgress,
+        activeDownloads,
         queue: {
           length: queueLength,
           running: queueRunning

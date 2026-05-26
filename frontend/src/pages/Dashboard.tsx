@@ -2,10 +2,11 @@ import { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchApi, uploadWithProgress } from '../services/api';
 import useSWR from 'swr';
-import { LogOut, Activity, Settings as SettingsIcon, UploadCloud, FileAudio, CheckCircle, XCircle, Clock, AlertTriangle, Edit2, Trash2, Database, TrendingUp, HardDrive, Zap } from 'lucide-react';
+import { LogOut, Activity, Settings as SettingsIcon, UploadCloud, FileAudio, CheckCircle, XCircle, Clock, AlertTriangle, Edit2, Trash2, Database, TrendingUp, HardDrive, Zap, Loader } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import TelegramIntegration from '../components/TelegramIntegration';
+import FlacapiSearch from '../components/FlacapiSearch';
 
 const fetcher = (url: string) => fetchApi(url);
 
@@ -108,9 +109,9 @@ export default function Dashboard() {
     search: debouncedSearch
   });
 
-  // Poll stats every 5 seconds
-  const { data: stats, isLoading: statsLoading } = useSWR('/ingest/stats', fetcher, { refreshInterval: 5000 });
-  const isSyncing = stats?.activeSyncCount > 0 || (stats?.queue?.length + stats?.queue?.running) > 0;
+  // Poll stats every 2 seconds
+  const { data: stats, isLoading: statsLoading } = useSWR('/ingest/stats', fetcher, { refreshInterval: 2000 });
+  const isSyncing = stats?.activeSyncCount > 0 || ((stats?.queue?.length || 0) + (stats?.queue?.running || 0)) > 0;
 
   // Poll ledger every 2 seconds
   const { data: ledgerData, mutate } = useSWR(`/ingest/ledger?${queryParams.toString()}`, fetcher, { refreshInterval: 2000 });
@@ -143,10 +144,10 @@ export default function Dashboard() {
   };
 
   const handleFileUpload = async (files: File[]) => {
-    const validFiles = files.filter(f => f.name.toLowerCase().endsWith('.flac'));
+    const validFiles = files.filter(f => f.name.toLowerCase().endsWith('.flac') || f.name.toLowerCase().endsWith('.m4a'));
     
     if (validFiles.length === 0) {
-      toast.error('No valid .flac files found');
+      toast.error('No valid .flac or .m4a files found');
       return;
     }
 
@@ -182,6 +183,14 @@ export default function Dashboard() {
     if (status === 'PENDING') { color = '#ffb34e'; Icon = Clock; }
     if (status === 'ACTION_NEEDED') { color = 'var(--primary)'; Icon = AlertTriangle; }
     if (status === 'MISSING') { color = '#ff8c42'; Icon = AlertTriangle; }
+
+    if (status === 'DOWNLOADING') {
+      return (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#a164df', fontSize: '0.85rem', fontWeight: 600 }}>
+          <Loader size={14} className="spin" /> DOWNLOADING
+        </span>
+      );
+    }
 
     return (
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color, fontSize: '0.85rem', fontWeight: 600 }}>
@@ -262,6 +271,7 @@ export default function Dashboard() {
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '32px' }}>
         {/* Local Ingestion Dropzone */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
+          <FlacapiSearch stats={stats} onDownloadSuccess={() => mutate()} />
           <div 
             className="glass-panel" 
             onDragEnter={handleDrag}
@@ -285,7 +295,7 @@ export default function Dashboard() {
               type="file" 
               ref={fileInputRef} 
               onChange={handleFileSelect} 
-              accept=".flac" 
+              accept=".flac,.m4a" 
               multiple
               style={{ display: 'none' }} 
             />
@@ -344,6 +354,7 @@ export default function Dashboard() {
                 style={{ flex: 1 }}
               >
                 <option value="ALL">All Status</option>
+                <option value="DOWNLOADING">Downloading</option>
                 <option value="PENDING">Pending</option>
                 <option value="COMPLETED">Completed</option>
                 <option value="FAILED">Failed</option>
@@ -359,6 +370,7 @@ export default function Dashboard() {
                 <option value="ALL">All Sources</option>
                 <option value="TELEGRAM">Telegram</option>
                 <option value="LOCAL">Local</option>
+                <option value="FLACAPI">Search</option>
               </select>
             </div>
           </div>
@@ -385,13 +397,15 @@ export default function Dashboard() {
                     <tr key={job.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.02)' }}>
                       <td style={{ padding: '12px 8px' }}>
                         <span style={{ 
-                          background: job.source_type === 'TELEGRAM' ? 'rgba(0, 136, 204, 0.2)' : 'rgba(255, 255, 255, 0.1)',
-                          color: job.source_type === 'TELEGRAM' ? '#00c3ff' : '#fff',
+                          background: job.source_type === 'TELEGRAM' ? 'rgba(0, 136, 204, 0.2)' : 
+                                      job.source_type === 'FLACAPI' ? 'rgba(161, 100, 223, 0.2)' : 'rgba(255, 255, 255, 0.1)',
+                          color: job.source_type === 'TELEGRAM' ? '#00c3ff' : 
+                                 job.source_type === 'FLACAPI' ? '#a164df' : '#fff',
                           padding: '4px 8px',
                           borderRadius: '4px',
                           fontSize: '0.75rem',
                           fontWeight: 600
-                        }}>{job.source_type}</span>
+                        }}>{job.source_type === 'FLACAPI' ? 'SEARCH' : job.source_type}</span>
                       </td>
                       <td style={{ padding: '12px 8px', maxWidth: '150px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {job.original_filename}

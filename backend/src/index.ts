@@ -7,6 +7,8 @@ import authRoutes from './routes/authRoutes';
 import settingsRoutes from './routes/settingsRoutes';
 import ingestionRoutes from './routes/ingestionRoutes';
 import telegramRoutes from './routes/telegramRoutes';
+import flacapiRoutes from './routes/flacapiRoutes';
+import flacapiService from './services/flacapiService';
 import fs from 'fs';
 import ledgerModel from './models/ledgerModel';
 import ingestionQueue from './queue/ingestionQueue';
@@ -39,7 +41,7 @@ if (pending && pending.length > 0) {
   for (const job of pending) {
     const filePath = path.join(STAGING_DIR, `${job.id}.flac`);
     if (fs.existsSync(filePath)) {
-      ingestionQueue.push({ jobId: job.id, filePath, source: job.source_type as 'LOCAL' | 'TELEGRAM' }).catch(console.error);
+      ingestionQueue.push({ jobId: job.id, filePath, source: job.source_type as any }).catch(console.error);
     } else {
       // Orphan recovery: if the actual .flac is gone (maybe from the old UUID bug), just mark FAILED.
       ledgerModel.updateJobStatus(job.id, 'FAILED', null, 'Orphaned job. File missing from staging volume.');
@@ -52,6 +54,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/ingest', ingestionRoutes);
 app.use('/api/telegram', telegramRoutes);
+app.use('/api/flacapi', flacapiRoutes);
 
 // If in production, statically serve the built Vite frontend
 if (process.env.NODE_ENV === 'production') {
@@ -73,6 +76,9 @@ if (process.env.NODE_ENV === 'production') {
   telegramService.bootListener().catch(err => {
     console.error('[Telegram Boot] Delayed connection failed:', err);
   });
+
+  // Start Flacapi background polling
+  flacapiService.startPolling();
 
   app.listen(PORT, () => {
     console.log(`Sonargate Backend listening on port ${PORT}`);

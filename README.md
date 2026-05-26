@@ -7,10 +7,11 @@
 ## 🌟 Key Features
 
 *   **⚡ High-Performance MTProto Ingestion**: Leverages `GramJS` to bypass standard Telegram Bot API limits (20MB), using **Zero-RAM streaming** to download multi-gigabyte files directly to disk.
+*   **🔍 Lossless Catalog Search & Downloader**: Direct asynchronous search integration supporting **Apple Music**, **Spotify Web**, **Tidal**, and **Qobuz** with active provider status/health indicators and auto-ingest routing.
 *   **📤 Bulk Local Uploads**: Enhanced local ingestion zone supporting **drag-and-drop for multiple files or entire folders** with real-time batch processing feedback.
 *   **📂 Automated Library Organization**: Automatically parses FLAC tags to build a structured folder hierarchy: `/library/{Artist}/{Album}/{Track} - {Title}.flac`.
 *   **🛡️ Multi-Tier Deduplication**: 
-    *   **Tier 1**: Channel-qualified Telegram Message ID tracking (`tg_{channel}_{id}`) to prevent collisions across sources.
+    *   **Tier 1**: Channel-qualified Telegram Message ID tracking (`tg_{channel}_{id}`) or upstream ISRC checking to prevent collisions across sources.
     *   **Tier 2**: SHA-256 Content Hashing to detect identical files even if they have different names or sources.
 *   **🛠️ Interactive Management**: 
     *   **System Stats Dashboard**: Real-time grid showing total library size, ingestion progress, and system health metrics.
@@ -32,6 +33,7 @@ graph TD
     subgraph "External Sources"
         TG[Telegram Channels]
         LUP[Local Web Uploads]
+        FA[Flacapi Search Upstreams]
     end
 
     subgraph "Sonargate Monolith"
@@ -39,6 +41,7 @@ graph TD
         GS[GramJS Listener]
         Q[FastQ Processing Queue]
         D[SQLite Database]
+        FS[Flacapi Poller Service]
     end
 
     subgraph "Host Filesystem"
@@ -48,8 +51,10 @@ graph TD
 
     TG -->|MTProto| GS
     LUP -->|Multipart| E
+    FA -->|Search/Async Download| E
     GS -->|Download| S
     E -->|Upload| S
+    FS -->|Fetch Completed FLAC| S
     S --> Q
     Q -->|Metadata & Hash| D
     Q -->|Validate & Move| Lib
@@ -165,6 +170,7 @@ Sonargate implements a strict quality-first CI/CD pipeline using **GitHub Action
 - [x] **Stop Sync Button**: Allow aborting long-running historical crawls.
 - [x] **Bulk Local Ingestion**: Support for multiple file/folder drag-and-drop.
 - [x] **Zero-RAM Ingestion**: Streaming binary downloads for high-fidelity audio.
+- [x] **Upstream Lossless Music Search & Downloader**: Direct asynchronous lossless downloads from search providers (Apple Music, Spotify, Tidal, Qobuz).
 - [ ] **Export Playlists**: Generate `.m3u` files from ingestion batches.
 - [ ] **AcoustID Support**: Automatic fingerprinting for files without tags.
 

@@ -183,7 +183,7 @@ export default function TelegramIntegration() {
   const channelsList = JSON.parse(status.active_channels || '[]');
 
   return (
-    <div className="glass-panel" style={{ marginTop: '24px' }}>
+    <div className="glass-panel">
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
          <div style={{ background: status.active ? 'rgba(78, 255, 142, 0.1)' : 'rgba(78, 142, 255, 0.1)', padding: '12px', borderRadius: '12px' }}>
             <Send size={24} color={status.active ? "var(--success)" : "var(--primary)"} />
