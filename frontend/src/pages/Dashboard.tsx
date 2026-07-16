@@ -83,6 +83,21 @@ export default function Dashboard() {
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Load initial value from localStorage if exists and not older than 5 minutes
+  const [globalVerifyJob, setGlobalVerifyJob] = useState<any | null>(() => {
+    try {
+      const stored = localStorage.getItem('sonargate_verify_job');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed && parsed.timestamp && Date.now() - parsed.timestamp < 5 * 60 * 1000) {
+          return parsed;
+        }
+      }
+    } catch (_e) {}
+    return null;
+  });
+  const [isVerifyModalOpen, setIsVerifyModalOpen] = useState(false);
+
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -112,6 +127,53 @@ export default function Dashboard() {
   // Poll stats every 2 seconds
   const { data: stats, isLoading: statsLoading } = useSWR('/ingest/stats', fetcher, { refreshInterval: 2000 });
   const isSyncing = stats?.activeSyncCount > 0 || ((stats?.queue?.length || 0) + (stats?.queue?.running || 0)) > 0;
+
+  // Sync stats.activeDownloads challenges to globalVerifyJob
+  useEffect(() => {
+    if (!stats?.activeDownloads) return;
+    const activeChallengeJob = Object.values(stats.activeDownloads).find(
+      (job: any) => job.pending_auth && job.pending_auth.length > 0
+    ) as any;
+
+    if (activeChallengeJob) {
+      const newJob = {
+        id: activeChallengeJob.jobId,
+        original_filename: activeChallengeJob.original_filename,
+        pending_auth: activeChallengeJob.pending_auth,
+        timestamp: Date.now()
+      };
+      setGlobalVerifyJob(newJob);
+      localStorage.setItem('sonargate_verify_job', JSON.stringify(newJob));
+    } else if (globalVerifyJob) {
+      // If no challenges are active, check if the current globalVerifyJob's download is active but cleared
+      const activeJob = Object.values(stats.activeDownloads).find(
+        (job: any) => job.jobId === globalVerifyJob.id
+      ) as any;
+      if (activeJob && (!activeJob.pending_auth || activeJob.pending_auth.length === 0)) {
+        setGlobalVerifyJob(null);
+        localStorage.removeItem('sonargate_verify_job');
+        setIsVerifyModalOpen(false);
+      }
+    }
+  }, [stats?.activeDownloads, globalVerifyJob?.id]);
+
+  // Expiration effect
+  useEffect(() => {
+    if (!globalVerifyJob) return;
+    const timeLeft = 5 * 60 * 1000 - (Date.now() - globalVerifyJob.timestamp);
+    if (timeLeft <= 0) {
+      setGlobalVerifyJob(null);
+      localStorage.removeItem('sonargate_verify_job');
+      setIsVerifyModalOpen(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setGlobalVerifyJob(null);
+      localStorage.removeItem('sonargate_verify_job');
+      setIsVerifyModalOpen(false);
+    }, timeLeft);
+    return () => clearTimeout(timer);
+  }, [globalVerifyJob]);
 
   // Poll ledger every 2 seconds
   const { data: ledgerData, mutate } = useSWR(`/ingest/ledger?${queryParams.toString()}`, fetcher, { refreshInterval: 2000 });
@@ -174,9 +236,10 @@ export default function Dashboard() {
   };
 
   // Status Badge Component
-  const StatusBadge = ({ status }: { status: string }) => {
+  const StatusBadge = ({ job }: { job: any }) => {
     let color = '#8b92a5';
     let Icon = Clock;
+    const status = job.status;
     
     if (status === 'COMPLETED') { color = 'var(--success)'; Icon = CheckCircle; }
     if (status === 'FAILED') { color = 'var(--error)'; Icon = XCircle; }
@@ -213,13 +276,22 @@ export default function Dashboard() {
           </div>
         </div>
         
-        <div style={{ display: 'flex', gap: '16px' }}>
+        <div style={{ display: 'flex', gap: '16px', alignItems: 'center' }}>
+          {globalVerifyJob && (
+            <button 
+              onClick={() => setIsVerifyModalOpen(true)} 
+              className="btn-primary" 
+              style={{ background: 'linear-gradient(135deg, #a164df 0%, #7625df 100%)', color: 'white', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
+            >
+              <AlertTriangle size={16} /> Verify Session
+            </button>
+          )}
           <Link to="/settings" style={{ textDecoration: 'none' }}>
-            <button className="btn-primary" style={{ background: 'rgba(255, 255, 255, 0.1)', color: 'var(--text-main)' }}>
+            <button className="btn-primary" style={{ background: 'rgba(255, 255, 255, 0.1)', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <SettingsIcon size={18} /> Settings
             </button>
           </Link>
-          <button onClick={logout} className="btn-primary" style={{ background: 'rgba(255, 78, 78, 0.1)', color: 'var(--error)' }}>
+          <button onClick={logout} className="btn-primary" style={{ background: 'rgba(255, 78, 78, 0.1)', color: 'var(--error)', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <LogOut size={18} /> Logout
           </button>
         </div>
@@ -410,18 +482,22 @@ export default function Dashboard() {
                       <td style={{ padding: '12px 8px', maxWidth: '150px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {job.original_filename}
                       </td>
-                      <td style={{ padding: '12px 8px' }}><StatusBadge status={job.status} /></td>
+                      <td style={{ padding: '12px 8px' }}><StatusBadge job={job} /></td>
                       <td style={{ padding: '12px 8px', color: 'var(--text-muted)', fontSize: '0.8rem' }}>
                         {job.status === 'FAILED' ? <span style={{ color: 'var(--error)' }}>{job.error_reason}</span> : 
                          job.status === 'ACTION_NEEDED' ? (
                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                              <span style={{ color: 'var(--primary)' }}>Missing Tags</span>
-                             <button onClick={() => setEditingJob(job.id)} className="btn-primary" style={{ padding: '4px 8px', fontSize: '0.75rem', height: 'auto', background: 'var(--primary)', color: 'white' }}>
+                             <button 
+                               onClick={() => setEditingJob(job.id)} 
+                               className="btn-primary" 
+                               style={{ padding: '4px 8px', fontSize: '0.75rem', height: 'auto', background: 'var(--primary)', color: 'white', cursor: 'pointer' }}
+                             >
                                <Edit2 size={12} /> Edit
                              </button>
                            </div>
                          ) : 
-                         (job.final_path || '/staging/...')}
+                          (job.final_path || '/staging/...')}
                       </td>
                       <td style={{ padding: '12px 8px', color: 'var(--text-muted)', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
                         {job.created_at ? (
@@ -515,6 +591,16 @@ export default function Dashboard() {
           jobId={editingJob} 
           onClose={() => setEditingJob(null)} 
           onSaved={() => mutate()} 
+        />
+      )}
+
+      {isVerifyModalOpen && globalVerifyJob && (
+        <VerificationModal 
+          job={globalVerifyJob} 
+          onClose={() => setIsVerifyModalOpen(false)} 
+          onSaved={() => {
+            mutate();
+          }} 
         />
       )}
 
@@ -675,6 +761,176 @@ const TagEditorModal = ({ jobId, onClose, onSaved }: { jobId: string, onClose: (
             </div>
           </div>
         )}
+      </div>
+    </div>
+  );
+};
+
+const VerificationModal = ({ job, onClose, onSaved }: { job: any, onClose: () => void, onSaved: () => void }) => {
+  const [callbackUrl, setCallbackUrl] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  // Prevent background scroll
+  useEffect(() => {
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = '';
+    };
+  }, []);
+
+  const pendingAuths = Array.isArray(job.pending_auth)
+    ? job.pending_auth
+    : typeof job.pending_auth === 'string'
+      ? JSON.parse(job.pending_auth)
+      : [];
+
+  const handleVerify = async () => {
+    if (!callbackUrl.trim()) {
+      toast.error('Please paste the verification callback URL.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      // Submit callback
+      const authRes = await fetchApi('/flacapi/auth/callback', {
+        method: 'POST',
+        body: { url: callbackUrl.trim() }
+      });
+
+      if (!authRes.success) {
+        throw new Error(authRes.message || 'Callback verification failed.');
+      }
+
+      toast.success('Session verified successfully!');
+      setCallbackUrl('');
+      onSaved();
+      if (pendingAuths.length <= 1) {
+        onClose();
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Verification failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(5, 8, 20, 0.85)', backdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
+      <div 
+        className="glass-panel" 
+        style={{ 
+          width: '420px', 
+          maxWidth: '95%', 
+          maxHeight: '85vh', 
+          display: 'flex', 
+          flexDirection: 'column', 
+          gap: '16px', 
+          padding: '24px', 
+          background: 'linear-gradient(135deg, rgba(255,255,255,0.05) 0%, rgba(255,255,255,0.01) 100%)', 
+          boxShadow: '0 24px 64px rgba(0,0,0,0.4)', 
+          border: '1px solid rgba(255,255,255,0.1)',
+          overflow: 'hidden'
+        }}
+      >
+        
+        {/* Header */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '12px', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <div style={{ background: 'linear-gradient(135deg, #a164df 0%, #7625df 100%)', padding: '8px', borderRadius: '10px', boxShadow: '0 4px 10px rgba(118, 37, 223, 0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+               <Activity size={18} color="white" />
+            </div>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 600, letterSpacing: '-0.01em' }}>Verify Session</h2>
+              <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.8rem' }}>Verification required to continue downloads.</p>
+            </div>
+          </div>
+          <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '1.5rem', padding: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1 }}>&times;</button>
+        </div>
+
+        {/* Track Banner (Static, Outside Scroll view) */}
+        <div style={{ background: 'rgba(161, 100, 223, 0.08)', border: '1px solid rgba(161, 100, 223, 0.15)', padding: '10px 12px', borderRadius: '6px', fontSize: '0.85rem', color: '#e9d5ff', lineHeight: 1.4, flexShrink: 0 }}>
+          <strong>Track:</strong> {job.original_filename}
+        </div>
+
+        {/* Step 1 Instruction & Scrollable Links Container */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flex: 1, minHeight: 0 }}>
+          <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#a78bfa', textTransform: 'uppercase', letterSpacing: '0.05em', flexShrink: 0 }}>1. Open Verification Link</label>
+          <p style={{ margin: '0 0 4px 0', fontSize: '0.8rem', color: 'var(--text-muted)', lineHeight: 1.3, flexShrink: 0 }}>
+            Solve the CAPTCHA in your browser, then copy the final success callback link.
+          </p>
+          
+          <div style={{ flex: 1, overflowY: 'auto', minHeight: 0, paddingRight: '4px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+              {pendingAuths.map((auth: any, index: number) => {
+                const providerName = auth.extension_id?.replace('-web', '').toUpperCase() || 'PROVIDER';
+                return (
+                  <a 
+                    key={index} 
+                    href={auth.auth_url} 
+                    target="_blank" 
+                    rel="noreferrer" 
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <button 
+                      type="button" 
+                      className="btn-primary" 
+                      style={{ 
+                        padding: '6px 12px', 
+                        background: 'rgba(161, 100, 223, 0.12)', 
+                        border: '1px solid rgba(161, 100, 223, 0.3)', 
+                        color: '#e9d5ff',
+                        fontSize: '0.75rem', 
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        borderRadius: '4px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        height: 'auto'
+                      }}
+                    >
+                      {providerName}
+                    </button>
+                  </a>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Textbox and Actions (LOCKED static at the bottom, outside the scroll view!) */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '14px', flexShrink: 0 }}>
+          <div>
+            <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.75rem', fontWeight: 600, color: '#a78bfa', textTransform: 'uppercase', letterSpacing: '0.05em' }}>2. Paste Callback Link</label>
+            <textarea 
+              className="form-input" 
+              style={{ fontSize: '0.8rem', minHeight: '60px', width: '100%', resize: 'vertical', fontFamily: 'monospace', padding: '8px' }} 
+              value={callbackUrl} 
+              onChange={e => setCallbackUrl(e.target.value)} 
+              placeholder="Paste link starting with spotiflac://..."
+              disabled={loading}
+            />
+          </div>
+
+          <div style={{ display: 'flex', gap: '12px' }}>
+            <button 
+              style={{ flex: 1, padding: '10px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(255,255,255,0.02)', color: '#fff', fontSize: '0.9rem', fontWeight: 600, cursor: 'pointer', transition: 'all 0.2s' }} 
+              onClick={onClose}
+              disabled={loading}
+            >
+              Cancel
+            </button>
+            <button 
+              style={{ flex: 1.5, padding: '10px', borderRadius: '6px', border: 'none', background: 'linear-gradient(135deg, #a164df 0%, #7625df 100%)', color: '#fff', fontSize: '0.9rem', fontWeight: 600, cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 4px 12px rgba(118, 37, 223, 0.3)' }} 
+              onClick={handleVerify} 
+              disabled={loading}
+            >
+              {loading ? 'Verifying...' : 'Verify Session'}
+            </button>
+          </div>
+        </div>
+
       </div>
     </div>
   );

@@ -118,6 +118,31 @@ const flacapiController = {
       console.error('Flacapi Download Error:', err);
       res.status(500).json({ error: err.message || 'Failed to initiate download via Flacapi.' });
     }
+  },
+
+  authCallback: async (req: Request | any, res: Response | any) => {
+    try {
+      const endpoint = settingsModel.getSetting('flacapi_endpoint');
+      if (!endpoint) {
+        return res.status(400).json({ error: 'Flacapi endpoint is not configured in settings.' });
+      }
+
+      console.log(`[Flacapi Controller] Proxying auth callback to Flacapi server...`);
+      const response = await fetch(`${endpoint}/api/v1/auth/callback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req.body)
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        return res.status(response.status).json(data);
+      }
+      res.json(data);
+    } catch (err: any) {
+      console.error('Flacapi Auth Callback Error:', err);
+      res.status(500).json({ error: err.message || 'Failed to authenticate via Flacapi.' });
+    }
   }
 };
 

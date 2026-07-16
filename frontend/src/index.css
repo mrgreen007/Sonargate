@@ -13,7 +13,7 @@
   --text-muted: #8b92a5;
   --error: #ff4e4e;
   --success: #4eff8e;
-  
+
   --font-main: 'Outfit', -apple-system, sans-serif;
 }
 
@@ -80,6 +80,24 @@ body {
   box-shadow: 0 0 0 2px rgba(78, 142, 255, 0.2);
 }
 
+button {
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+button:hover {
+  filter: brightness(1.08);
+}
+
+button:active {
+  transform: scale(0.97);
+}
+
+button:disabled {
+  transform: none !important;
+  cursor: not-allowed;
+}
+
 .btn-primary {
   background: var(--primary);
   color: white;
@@ -89,8 +107,6 @@ body {
   font-size: 1rem;
   font-weight: 600;
   font-family: var(--font-main);
-  cursor: pointer;
-  transition: all 0.2s ease;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -99,18 +115,11 @@ body {
 
 .btn-primary:hover {
   background: var(--primary-hover);
-  transform: translateY(-2px);
   box-shadow: 0 4px 12px rgba(78, 142, 255, 0.3);
-}
-
-.btn-primary:active {
-  transform: translateY(0);
 }
 
 .btn-primary:disabled {
   opacity: 0.6;
-  cursor: not-allowed;
-  transform: none;
 }
 
 .form-select {
