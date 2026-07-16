@@ -12,6 +12,8 @@ interface ProgressInfo {
   progress: number;
   trackId: string;
   status: string;
+  pending_auth?: any[];
+  error?: string;
 }
 
 const activeProgress = new Map<string, ProgressInfo>();
@@ -96,11 +98,15 @@ const flacapiService = {
       const progress = typeof data.progress === 'number' ? data.progress : 0.0;
       const errorMsg = data.error || 'Flacapi download failed';
 
+      const hasAuth = data.pending_auth && data.pending_auth.length > 0;
+
       // Update progress state
       activeProgress.set(job.id, {
         progress,
         trackId: job.source_channel || '', // track_id was stored in source_channel
-        status
+        status,
+        pending_auth: hasAuth ? data.pending_auth : undefined,
+        error: data.error
       });
 
       if (status === 'completed') {
@@ -261,7 +267,7 @@ const flacapiService = {
   },
 
   getProgressMap: () => {
-    const progressMap: Record<string, { progress: number; is_downloading: boolean; status: string }> = {};
+    const progressMap: Record<string, { jobId: string; original_filename: string; created_at: string; progress: number; is_downloading: boolean; status: string; pending_auth?: any[]; error?: string }> = {};
     const activeJobs = ledgerModel.getActiveFlacapiJobs();
     
     for (const job of activeJobs) {
@@ -271,6 +277,9 @@ const flacapiService = {
       if (job.status === 'PENDING') {
         // Queue ingestion is finalizing/tagging/moving the file
         progressMap[trackId] = {
+          jobId: job.id,
+          original_filename: job.original_filename,
+          created_at: job.created_at,
           progress: 100,
           is_downloading: true,
           status: 'finalizing'
@@ -278,9 +287,14 @@ const flacapiService = {
       } else if (job.status === 'DOWNLOADING') {
         const memProgress = activeProgress.get(job.id);
         progressMap[trackId] = {
+          jobId: job.id,
+          original_filename: job.original_filename,
+          created_at: job.created_at,
           progress: memProgress ? memProgress.progress : 0,
           is_downloading: true,
-          status: memProgress ? memProgress.status : 'preparing'
+          status: memProgress ? memProgress.status : 'preparing',
+          pending_auth: memProgress?.pending_auth,
+          error: memProgress?.error
         };
       }
     }

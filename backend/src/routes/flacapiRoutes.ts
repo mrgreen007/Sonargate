@@ -10,5 +10,6 @@ router.get('/health', flacapiController.health);
 router.post('/search', flacapiController.search);
 router.post('/download', flacapiController.download);
 router.get('/progress', flacapiController.progress);
+router.post('/auth/callback', flacapiController.authCallback);
 
 export default router;
