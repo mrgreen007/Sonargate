@@ -292,6 +292,8 @@ const libraryScannerService = {
               duration: parsed.duration
             });
 
+            let supersededOldWinner: { id: string; sourceType: string; sourceReference: string } | null = null;
+
             if (dupWinner) {
               const qualityCmp = compareQuality(
                 { bitsPerSample: parsed.bitsPerSample, sampleRate: parsed.sampleRate },
@@ -309,6 +311,11 @@ const libraryScannerService = {
 
               if (qualityCmp > 0 || (qualityCmp === 0 && currentIsCleaner)) {
                 // Current file wins -> remove old winner from disk and DB
+                supersededOldWinner = {
+                  id: dupWinner.id,
+                  sourceType: dupWinner.source_type,
+                  sourceReference: dupWinner.source_reference
+                };
                 const oldWinnerAbs = fromLibraryDbPath(dupWinner.final_path);
                 if (fs.existsSync(oldWinnerAbs)) {
                   fs.unlinkSync(oldWinnerAbs);
@@ -323,7 +330,28 @@ const libraryScannerService = {
                   pruneEmptyParentDirs(currentAbsPath);
                 }
                 if (existingAtInitialPath && existingAtInitialPath.id !== dupWinner.id) {
+                  if (existingAtInitialPath.source_type === 'TELEGRAM') {
+                    ledgerModel.recordSupersededTelegramRef(
+                      existingAtInitialPath.source_reference,
+                      dupWinner.id,
+                      'Removed redundant duplicate during library scan'
+                    );
+                  }
+                  ledgerModel.repointSupersededWinner(existingAtInitialPath.id, dupWinner.id);
                   ledgerModel.deleteJob(existingAtInitialPath.id);
+                } else if (!existingAtInitialPath) {
+                  const manifestDup = manifestIndex.byFinalPath.get(currentDbPath) || manifestIndex.byHash.get(contentHash);
+                  if (
+                    manifestDup?.source_type === 'TELEGRAM' &&
+                    manifestDup.source_reference &&
+                    manifestDup.source_reference !== dupWinner.source_reference
+                  ) {
+                    ledgerModel.recordSupersededTelegramRef(
+                      manifestDup.source_reference,
+                      dupWinner.id,
+                      'Removed redundant duplicate during library scan'
+                    );
+                  }
                 }
 
                 // If the winner was blocked earlier from moving to its canonical path because this losing file occupied it,
@@ -402,7 +430,7 @@ const libraryScannerService = {
               safeSourceRef = `lib_${targetId}`;
             }
 
-            ledgerModel.upsertLibraryEntry({
+            const savedId = ledgerModel.upsertLibraryEntry({
               id: targetId,
               sourceType: existingSourceOwner?.source_type || manifestSource.sourceType,
               sourceReference: existingSourceOwner?.source_reference || safeSourceRef,
@@ -427,6 +455,17 @@ const libraryScannerService = {
                 bitsPerSample: parsed.bitsPerSample
               }
             });
+
+            if (supersededOldWinner) {
+              if (supersededOldWinner.sourceType === 'TELEGRAM') {
+                ledgerModel.recordSupersededTelegramRef(
+                  supersededOldWinner.sourceReference,
+                  savedId,
+                  'Superseded by higher-quality or canonical file during library scan'
+                );
+              }
+              ledgerModel.repointSupersededWinner(supersededOldWinner.id, savedId);
+            }
 
             if (missingMatch) {
               scanState.reconciled++;

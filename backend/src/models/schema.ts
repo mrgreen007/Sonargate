@@ -60,6 +60,19 @@ const initDatabase = () => {
       )
     `);
 
+    // 5. Superseded Telegram References (prevents re-download loops after Refresh Library / Hi-Res upgrades)
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS telegram_superseded_refs (
+        source_reference TEXT PRIMARY KEY,
+        winner_id TEXT,
+        reason TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_tg_superseded_winner ON telegram_superseded_refs(winner_id);
+    `);
+
     // Seed default settings if missing
     const insertSetting = db.prepare("INSERT OR IGNORE INTO system_settings (key, value) VALUES (?, ?)");
     insertSetting.run('missing_tag_action', 'manual');

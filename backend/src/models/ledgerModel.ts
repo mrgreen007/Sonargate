@@ -17,6 +17,19 @@ export interface LedgerMetadataUpdate {
   originalFilename?: string | null;
 }
 
+const preserveDisplacedTelegramRowsAtPath = (finalPath: string, winnerId: string, reason: string) => {
+  const displacedRows = db
+    .prepare(`SELECT id, source_type, source_reference, status FROM ledger WHERE final_path = ? AND id != ?`)
+    .all(finalPath, winnerId) as any[];
+  for (const displaced of displacedRows) {
+    if (displaced.status !== 'MISSING' && displaced.source_type === 'TELEGRAM') {
+      ledgerModel.recordSupersededTelegramRef(displaced.source_reference, winnerId, reason);
+    }
+    ledgerModel.repointSupersededWinner(displaced.id, winnerId);
+  }
+  db.prepare(`DELETE FROM ledger WHERE final_path = ? AND id != ?`).run(finalPath, winnerId);
+};
+
 const ledgerModel = {
   createPendingJob: (
     id: string,
@@ -103,10 +116,21 @@ const ledgerModel = {
   ) => {
     const tx = db.transaction(() => {
       if (options?.replaceJobId && options.replaceJobId !== id) {
+        const replacedRow = db
+          .prepare('SELECT id, source_type, source_reference, status FROM ledger WHERE id = ?')
+          .get(options.replaceJobId) as any;
+        if (replacedRow?.status !== 'MISSING' && replacedRow?.source_type === 'TELEGRAM') {
+          ledgerModel.recordSupersededTelegramRef(
+            replacedRow.source_reference,
+            id,
+            'Superseded by higher-quality track upgrade'
+          );
+        }
+        ledgerModel.repointSupersededWinner(options.replaceJobId, id);
         db.prepare('DELETE FROM ledger WHERE id = ?').run(options.replaceJobId);
       }
       if (finalPath) {
-        db.prepare(`DELETE FROM ledger WHERE final_path = ? AND id != ?`).run(finalPath, id);
+        preserveDisplacedTelegramRowsAtPath(finalPath, id, 'Replaced at canonical library path');
       }
 
       const sql = `
@@ -167,7 +191,7 @@ const ledgerModel = {
   }) => {
     const tx = db.transaction(() => {
       if (params.reconcileMissingId) {
-        db.prepare(`DELETE FROM ledger WHERE final_path = ? AND id != ?`).run(params.finalPath, params.reconcileMissingId);
+        preserveDisplacedTelegramRowsAtPath(params.finalPath, params.reconcileMissingId, 'Reconciled library entry');
         db.prepare(`
           UPDATE ledger SET
             final_path = ?,
@@ -500,7 +524,83 @@ const ledgerModel = {
       }
     }
 
+    // 3b. Safe fallback when Title + Duration match closely, handling multi-artist separator variations
+    // or Telegram filenames without an "Artist - " prefix (e.g., "05. Rama Theme.flac")
+    if (effectiveTitle && typeof duration === 'number' && duration > 0) {
+      const titleCandidates = db.prepare(`
+        SELECT * FROM ledger
+        WHERE status IN ('COMPLETED', 'ACTION_NEEDED', 'PENDING', 'DOWNLOADING')
+          AND LOWER(TRIM(title)) = LOWER(TRIM(?))
+          AND duration IS NOT NULL
+      `).all(effectiveTitle) as any[];
+
+      const durationMatches = titleCandidates.filter(
+        (row) => row.duration && Math.abs(Number(duration) - Number(row.duration)) <= 2.0
+      );
+
+      if (effectiveArtist) {
+        const tokenizeArtists = (raw: string): string[] =>
+          raw
+            .toLowerCase()
+            .split(/[,&/;+]|\bfeat\.?\b|\bft\.?\b/i)
+            .map((part) => part.trim())
+            .filter((part) => part.length >= 2);
+
+        const incomingTokens = tokenizeArtists(effectiveArtist);
+        for (const row of durationMatches) {
+          if (!row.artist) continue;
+          const rowTokens = new Set(tokenizeArtists(String(row.artist)));
+          const hasOverlap = incomingTokens.some((tok) => rowTokens.has(tok));
+          if (hasOverlap) {
+            return row;
+          }
+        }
+      } else if (durationMatches.length === 1) {
+        return durationMatches[0];
+      } else if (durationMatches.length > 1) {
+        const firstArtist = (durationMatches[0].artist || '').trim().toLowerCase();
+        if (firstArtist && durationMatches.every((r) => (r.artist || '').trim().toLowerCase() === firstArtist)) {
+          return durationMatches[0];
+        }
+      }
+    }
+
     return null;
+  },
+
+  recordSupersededTelegramRef: (sourceReference?: string | null, winnerId?: string | null, reason?: string | null) => {
+    if (!sourceReference || !sourceReference.startsWith('tg_') || !winnerId) return;
+    db.prepare(`
+      INSERT INTO telegram_superseded_refs (source_reference, winner_id, reason, created_at)
+      VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(source_reference) DO UPDATE SET
+        winner_id = excluded.winner_id,
+        reason = excluded.reason,
+        created_at = CURRENT_TIMESTAMP
+    `).run(sourceReference, winnerId, reason ?? 'Superseded duplicate in library');
+  },
+
+  repointSupersededWinner: (oldWinnerId?: string | null, newWinnerId?: string | null) => {
+    if (!oldWinnerId || !newWinnerId || oldWinnerId === newWinnerId) return;
+    db.prepare('UPDATE telegram_superseded_refs SET winner_id = ? WHERE winner_id = ?').run(newWinnerId, oldWinnerId);
+  },
+
+  isSupersededTelegramRefActive: (sourceReference: string): boolean => {
+    const entry = db.prepare('SELECT * FROM telegram_superseded_refs WHERE source_reference = ?').get(sourceReference) as any;
+    if (!entry) return false;
+
+    if (entry.winner_id) {
+      const winner = db.prepare('SELECT id, status, final_path FROM ledger WHERE id = ?').get(entry.winner_id) as any;
+      if (winner && (winner.status === 'COMPLETED' || winner.status === 'ACTION_NEEDED') && winner.final_path) {
+        if (fs.existsSync(fromLibraryDbPath(winner.final_path))) {
+          return true;
+        }
+      }
+    }
+
+    // Winner was deleted or went missing — clean up stale block so track can be re-downloaded
+    db.prepare('DELETE FROM telegram_superseded_refs WHERE source_reference = ?').run(sourceReference);
+    return false;
   },
 
   getLibraryEntries: (): any[] => {

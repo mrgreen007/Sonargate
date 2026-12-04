@@ -53,7 +53,7 @@ const extractTelegramAudioHints = (doc: any): TelegramAudioHints => {
   };
 };
 
-const shouldSkipPreDownload = (sourceReference: string, hints: TelegramAudioHints): boolean => {
+export const shouldSkipPreDownload = (sourceReference: string, hints: TelegramAudioHints): boolean => {
   const existingByRef = ledgerModel.checkExistsByReference(sourceReference);
   if (existingByRef) {
     if (existingByRef.status === 'MISSING') {
@@ -61,6 +61,11 @@ const shouldSkipPreDownload = (sourceReference: string, hints: TelegramAudioHint
     } else if (!isGhostRecord(existingByRef)) {
       return true;
     }
+  }
+
+  if (ledgerModel.isSupersededTelegramRefActive(sourceReference)) {
+    console.log(`[Telegram] Pre-download skip (superseded duplicate message): ${hints.filename}`);
+    return true;
   }
 
   const preMatch = ledgerModel.findTelegramPreDownloadMatch({
@@ -100,7 +105,7 @@ const shouldSkipPreDownload = (sourceReference: string, hints: TelegramAudioHint
   return false;
 };
 
-const ingestTelegramFlacMessage = async (params: {
+export const ingestTelegramFlacMessage = async (params: {
   client: TelegramClient;
   message: any;
   channelId: string;
@@ -144,9 +149,12 @@ const ingestTelegramFlacMessage = async (params: {
 
     const exactMatch = dedupService.checkExactBinaryDuplicate(fileHash, audioMd5, jobId);
     if (exactMatch) {
+      const dupReason = exactMatch.content_hash === fileHash
+        ? 'Duplicate file: identical SHA-256 content already exists.'
+        : 'Duplicate track: identical lossless audio stream (audioMD5) already exists.';
       console.log(`${logPrefix} Blocked duplicate file (${exactMatch.status}) for ${hints.filename}.`);
       if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
-      ledgerModel.deleteJob(jobId);
+      ledgerModel.updateJobStatus(jobId, 'FAILED', null, dupReason);
       activeProgress.delete(jobId);
       return false;
     }
