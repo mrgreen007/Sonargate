@@ -26,10 +26,11 @@ FROM node:22-slim AS runtime
 
 WORKDIR /app
 
-# Install tini for signal handling, gosu for privilege drop, and native deps support
+# Install tini for signal handling, gosu for privilege drop, chromaprint (fpcalc), and native deps support
 RUN apt-get update && apt-get install -y --no-install-recommends \
     tini \
     gosu \
+    libchromaprint-tools \
     python3 \
     make \
     g++ \
