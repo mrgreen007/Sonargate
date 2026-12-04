@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchApi, uploadWithProgress } from '../services/api';
 import useSWR from 'swr';
-import { LogOut, Activity, Settings as SettingsIcon, UploadCloud, FileAudio, CheckCircle, XCircle, Clock, AlertTriangle, Edit2, Trash2, Database, TrendingUp, HardDrive, Zap, Loader } from 'lucide-react';
+import { LogOut, Activity, Settings as SettingsIcon, UploadCloud, FileAudio, CheckCircle, XCircle, Clock, AlertTriangle, Edit2, Trash2, Database, Zap, Loader, RefreshCw, FolderSync } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import TelegramIntegration from '../components/TelegramIntegration';
@@ -125,8 +125,12 @@ export default function Dashboard() {
   });
 
   // Poll stats every 2 seconds
-  const { data: stats, isLoading: statsLoading } = useSWR('/ingest/stats', fetcher, { refreshInterval: 2000 });
-  const isSyncing = stats?.activeSyncCount > 0 || ((stats?.queue?.length || 0) + (stats?.queue?.running || 0)) > 0;
+  const { data: stats, isLoading: statsLoading, mutate: mutateStats } = useSWR('/ingest/stats', fetcher, { refreshInterval: 2000 });
+  const libraryScan = stats?.libraryScan;
+  const isLibraryScanning = Boolean(libraryScan?.isScanning);
+  const isSyncing = stats?.activeSyncCount > 0 || isLibraryScanning || ((stats?.queue?.length || 0) + (stats?.queue?.running || 0)) > 0;
+  const wasScanningRef = useRef(false);
+  const userTriggeredScanRef = useRef(false);
 
   // Sync stats.activeDownloads challenges to globalVerifyJob
   useEffect(() => {
@@ -179,6 +183,41 @@ export default function Dashboard() {
   const { data: ledgerData, mutate } = useSWR(`/ingest/ledger?${queryParams.toString()}`, fetcher, { refreshInterval: 2000 });
   const ledger = ledgerData?.jobs || [];
   const pagination = ledgerData?.pagination || { currentPage: 1, totalPages: 1, totalCount: 0 };
+
+  // Refresh ledger and notify when a library scan finishes
+  useEffect(() => {
+    if (wasScanningRef.current && !isLibraryScanning && libraryScan?.lastScanAt) {
+      mutate();
+      if (libraryScan.error) {
+        toast.error(libraryScan.error);
+      } else {
+        const totalChanged =
+          (libraryScan.added || 0) +
+          (libraryScan.updated || 0) +
+          (libraryScan.reconciled || 0) +
+          (libraryScan.duplicatesRemoved || 0);
+        if (userTriggeredScanRef.current || totalChanged > 0) {
+          toast.success(
+            `Library scan complete: +${libraryScan.added || 0} indexed, ${libraryScan.updated || 0} refreshed, ${libraryScan.duplicatesRemoved || 0} duplicates removed.`
+          );
+        }
+      }
+      userTriggeredScanRef.current = false;
+    }
+    wasScanningRef.current = isLibraryScanning;
+  }, [isLibraryScanning, libraryScan, mutate]);
+
+  const handleLibraryScan = async (refresh: boolean) => {
+    try {
+      userTriggeredScanRef.current = true;
+      const res = await fetchApi(`/ingest/scan?refresh=${refresh ? 'true' : 'false'}`, { method: 'POST' });
+      toast.success(res.message);
+      mutateStats();
+    } catch (err: any) {
+      userTriggeredScanRef.current = false;
+      toast.error(err.message || 'Failed to start library scan');
+    }
+  };
 
   const handleDrag = (e: any) => {
     e.preventDefault();
@@ -396,16 +435,64 @@ export default function Dashboard() {
         {/* Live Ledger Activity */}
         <div className="glass-panel" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
           <div style={{ paddingBottom: '16px', borderBottom: '1px solid var(--glass-border)', marginBottom: '16px', flexShrink: 0 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', gap: '12px', flexWrap: 'wrap' }}>
               <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}><FileAudio size={20} /> Ingestion Ledger</h3>
-              <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Total: {pagination.totalCount}</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                {isLibraryScanning && (
+                  <span style={{ fontSize: '0.78rem', color: '#10b981', display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(16, 185, 129, 0.12)', padding: '4px 10px', borderRadius: '999px' }}>
+                    <Loader size={12} className="spin" />
+                    {libraryScan.mode === 'refresh' ? 'Refreshing' : 'Scanning'} {libraryScan.processedFiles}/{libraryScan.totalFiles}
+                  </span>
+                )}
+                <button
+                  onClick={() => handleLibraryScan(false)}
+                  disabled={isLibraryScanning}
+                  title="Index untracked files already in /library"
+                  style={{
+                    background: 'rgba(16, 185, 129, 0.12)',
+                    border: '1px solid rgba(16, 185, 129, 0.25)',
+                    color: '#34d399',
+                    borderRadius: '6px',
+                    padding: '5px 10px',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    opacity: isLibraryScanning ? 0.6 : 1
+                  }}
+                >
+                  <FolderSync size={13} /> Scan Library
+                </button>
+                <button
+                  onClick={() => handleLibraryScan(true)}
+                  disabled={isLibraryScanning}
+                  title="Re-verify metadata, fetch missing tags/covers, standardize paths, and remove duplicates"
+                  style={{
+                    background: 'rgba(78, 142, 255, 0.12)',
+                    border: '1px solid rgba(78, 142, 255, 0.25)',
+                    color: 'var(--primary)',
+                    borderRadius: '6px',
+                    padding: '5px 10px',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    opacity: isLibraryScanning ? 0.6 : 1
+                  }}
+                >
+                  <RefreshCw size={13} className={isLibraryScanning && libraryScan?.mode === 'refresh' ? 'spin' : ''} /> Refresh Library
+                </button>
+                <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem', marginLeft: '4px' }}>Total: {pagination.totalCount}</div>
+              </div>
             </div>
 
             {/* Filter Bar */}
             <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
               <input 
                 type="text" 
-                placeholder="Search filename..." 
+                placeholder="Search filename, artist, album, title..." 
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 style={{ 
@@ -443,6 +530,7 @@ export default function Dashboard() {
                 <option value="TELEGRAM">Telegram</option>
                 <option value="LOCAL">Local</option>
                 <option value="FLACAPI">Search</option>
+                <option value="LIBRARY">Library</option>
               </select>
             </div>
           </div>
@@ -470,9 +558,11 @@ export default function Dashboard() {
                       <td style={{ padding: '12px 8px' }}>
                         <span style={{ 
                           background: job.source_type === 'TELEGRAM' ? 'rgba(0, 136, 204, 0.2)' : 
-                                      job.source_type === 'FLACAPI' ? 'rgba(161, 100, 223, 0.2)' : 'rgba(255, 255, 255, 0.1)',
+                                      job.source_type === 'FLACAPI' ? 'rgba(161, 100, 223, 0.2)' :
+                                      job.source_type === 'LIBRARY' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.1)',
                           color: job.source_type === 'TELEGRAM' ? '#00c3ff' : 
-                                 job.source_type === 'FLACAPI' ? '#a164df' : '#fff',
+                                 job.source_type === 'FLACAPI' ? '#a164df' :
+                                 job.source_type === 'LIBRARY' ? '#34d399' : '#fff',
                           padding: '4px 8px',
                           borderRadius: '4px',
                           fontSize: '0.75rem',
@@ -496,8 +586,16 @@ export default function Dashboard() {
                                <Edit2 size={12} /> Edit
                              </button>
                            </div>
-                         ) : 
-                          (job.final_path || '/staging/...')}
+                         ) : (
+                           <div>
+                             <div>{job.final_path || '/staging/...'}</div>
+                             {(job.bits_per_sample || job.sample_rate) && (
+                               <div style={{ fontSize: '0.7rem', opacity: 0.65, marginTop: '2px' }}>
+                                 {job.bits_per_sample ? `${job.bits_per_sample}-bit` : ''}{job.bits_per_sample && job.sample_rate ? ' / ' : ''}{job.sample_rate ? `${(job.sample_rate / 1000).toFixed(1).replace(/\.0$/, '')}kHz` : ''}
+                               </div>
+                             )}
+                           </div>
+                         )}
                       </td>
                       <td style={{ padding: '12px 8px', color: 'var(--text-muted)', fontSize: '0.8rem', whiteSpace: 'nowrap' }}>
                         {job.created_at ? (
@@ -590,7 +688,7 @@ export default function Dashboard() {
         <TagEditorModal 
           jobId={editingJob} 
           onClose={() => setEditingJob(null)} 
-          onSaved={() => mutate()} 
+          onSaved={() => { mutate(); mutateStats(); }} 
         />
       )}
 
@@ -639,6 +737,7 @@ export default function Dashboard() {
                       const res = await fetchApi(`/ingest/ledger/${confirmingDeleteId}`, { method: 'DELETE' });
                       toast.success(res.message);
                       mutate();
+                      mutateStats();
                     } catch(err: any) {
                       toast.error(err.message || 'Delete failed');
                     } finally {

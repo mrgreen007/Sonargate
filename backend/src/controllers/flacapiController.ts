@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import settingsModel from '../models/settingsModel';
 import ledgerModel from '../models/ledgerModel';
 import flacapiService from '../services/flacapiService';
+import { isGhostRecord } from '../services/dedupService';
 
 const flacapiController = {
   health: async (req: Request | any, res: Response | any) => {
@@ -62,11 +63,19 @@ const flacapiController = {
         return res.status(400).json({ error: 'ISRC parameter is required for download.' });
       }
 
-      // Check Duplicates in Ledger before initiating download
+      // Check Duplicates in Ledger before initiating download (allow Hi-Res upgrade if existing is < 24-bit)
       const existing = ledgerModel.checkExistsByIsrc(isrc);
 
-      if (existing && existing.status !== 'FAILED') {
-        return res.status(409).json({ error: 'File with this ISRC is already being processed or exists in the library.' });
+      if (existing && existing.status !== 'FAILED' && existing.status !== 'MISSING' && !isGhostRecord(existing)) {
+        const requestedQuality = quality || 'LOSSLESS';
+        const isHiResUpgradeAttempt =
+          requestedQuality === 'HI_RES_LOSSLESS' &&
+          existing.status === 'COMPLETED' &&
+          (!existing.bits_per_sample || Number(existing.bits_per_sample) < 24);
+
+        if (!isHiResUpgradeAttempt) {
+          return res.status(409).json({ error: 'File with this ISRC is already being processed or exists in the library.' });
+        }
       }
 
       // Payload to send to Flacapi server
@@ -102,7 +111,7 @@ const flacapiController = {
       // Create a DOWNLOADING ledger record
       // Storing ISRC as the placeholder filename, we will update it once the download finishes and we parse the actual filename.
       // track_id from frontend is mapped to source_channel for mapping progress
-      ledgerModel.createPendingJob(jobId, 'FLACAPI', itemId, `ISRC: ${isrc}`, track_id || null);
+      ledgerModel.createPendingJob(jobId, 'FLACAPI', itemId, `ISRC: ${isrc}`, track_id || null, null, null, isrc);
       ledgerModel.updateJobStatus(jobId, 'DOWNLOADING', null, null);
 
       console.log(`[Flacapi Controller] Successfully registered DOWNLOADING job ${jobId} (Ref: ${itemId})`);

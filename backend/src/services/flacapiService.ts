@@ -1,12 +1,13 @@
 import path from 'path';
 import fs from 'fs';
-import crypto from 'crypto';
 import ledgerModel from '../models/ledgerModel';
 import settingsModel from '../models/settingsModel';
 import ingestionQueue from '../queue/ingestionQueue';
+import dedupService from './dedupService';
+import { computeFileSha256, extractFlacMetadata } from '../utils/flacTagger';
+import { STAGING_DIR, ensureAppDirectories } from '../utils/paths';
 
-const STAGING_DIR = path.resolve(__dirname, '../../../staging');
-const LIBRARY_DIR = path.resolve(__dirname, '../../../library');
+ensureAppDirectories();
 
 interface ProgressInfo {
   progress: number;
@@ -132,13 +133,13 @@ const flacapiService = {
         throw new Error(`Failed to download binary file: HTTP ${fileRes.status} ${fileRes.statusText}`);
       }
 
-      // Read Content-Disposition for filename
+      // Read Content-Disposition for filename safely
       const disposition = fileRes.headers.get('content-disposition');
       let originalFilename = job.original_filename || 'downloaded_track.flac';
       if (disposition && disposition.includes('filename=')) {
-        const match = disposition.match(/filename="?([^"]+)"?/);
+        const match = disposition.match(/filename="?([^";\r\n]+)"?/i);
         if (match && match[1]) {
-          originalFilename = match[1];
+          originalFilename = path.basename(match[1].trim()) || originalFilename;
         }
       }
 
@@ -146,42 +147,30 @@ const flacapiService = {
       const buffer = await fileRes.arrayBuffer();
       fs.writeFileSync(tempPath, Buffer.from(buffer));
 
-      // Calculate SHA-256 hash for deduplication
-      const fileHash = await new Promise<string>((resolve, reject) => {
-        const hashSum = crypto.createHash('sha256');
-        const stream = fs.createReadStream(tempPath);
-        stream.on('data', chunk => hashSum.update(chunk));
-        stream.on('end', () => resolve(hashSum.digest('hex')));
-        stream.on('error', reject);
-      });
-
-      // Deduplication check (Tier 2)
-      const existingByRef = ledgerModel.checkExistsByReference(fileHash);
-      const existingByHash = ledgerModel.checkExistsByHash(fileHash);
-      const existing = existingByRef || existingByHash;
-
-      let isGhostRecord = false;
-      if (existing && existing.status !== 'FAILED') {
-        if (existing.status === 'COMPLETED' && existing.final_path) {
-          const absolutePath = path.join(LIBRARY_DIR, existing.final_path.replace('/library/', ''));
-          if (!fs.existsSync(absolutePath)) {
-            console.log(`[Ghost Record Detected - Flacapi] File ${existing.final_path} missing from disk. Permitting clean ingestion.`);
-            ledgerModel.deleteJob(existing.id);
-            isGhostRecord = true;
-          }
-        }
-        
-        if (!isGhostRecord) {
-          console.warn(`[Flacapi Service] Duplicate detected for job ${job.id} (Hash: ${fileHash}). Discarding file.`);
-          if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
-          ledgerModel.updateJobStatus(job.id, 'FAILED', null, 'Duplicate file: already exists in library or staging.');
-          activeProgress.delete(job.id);
-          return;
+      // Calculate SHA-256 hash & audio_md5 for deduplication
+      const fileHash = await computeFileSha256(tempPath);
+      const ext = path.extname(originalFilename) || '.flac';
+      let audioMd5: string | null = null;
+      if (ext.toLowerCase() === '.flac') {
+        try {
+          const parsed = await extractFlacMetadata(tempPath);
+          audioMd5 = parsed.audioMd5;
+        } catch {
+          // Ingestion worker will validate
         }
       }
 
-       // Rename temp file to UUID + correct extension in STAGING_DIR
-      const ext = path.extname(originalFilename) || '.flac';
+      // Exact binary / PCM deduplication (Tier 2/3)
+      const exactMatch = dedupService.checkExactBinaryDuplicate(fileHash, audioMd5, job.id);
+      if (exactMatch) {
+        console.warn(`[Flacapi Service] Duplicate detected for job ${job.id} (Hash: ${fileHash}). Discarding file.`);
+        if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+        ledgerModel.updateJobStatus(job.id, 'FAILED', null, 'Duplicate file: already exists in library or staging.');
+        activeProgress.delete(job.id);
+        return;
+      }
+
+      // Rename temp file to UUID + correct extension in STAGING_DIR
       const finalStagingPath = path.join(STAGING_DIR, `${job.id}${ext}`);
       
       fs.renameSync(tempPath, finalStagingPath);

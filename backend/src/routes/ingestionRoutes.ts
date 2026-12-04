@@ -9,6 +9,9 @@ router.use(requireAuth);
 // Trigger local ingestion
 router.post('/local', ingestionController.uploadMiddleware, ingestionController.handleLocalUpload);
 
+// Trigger library back-feed / refresh scan
+router.post('/scan', ingestionController.scanLibrary);
+
 // View Stats
 router.get('/stats', ingestionController.getStats);
 

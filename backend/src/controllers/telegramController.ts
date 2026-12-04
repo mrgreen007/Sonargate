@@ -1,10 +1,9 @@
 import { Request, Response } from 'express';
-import * as path from 'path';
 import telegramService from '../services/telegramService';
 import telegramModel from '../models/telegramModel';
 import ledgerModel from '../models/ledgerModel';
-
-const LIBRARY_DIR = path.resolve(__dirname, '../../../library');
+import libraryScannerService from '../services/libraryScannerService';
+import { LIBRARY_DIR } from '../utils/paths';
 
 const telegramController = {
   // Config Status
@@ -17,8 +16,10 @@ const telegramController = {
          try {
              const channels = JSON.parse(config.active_channels);
              
-             // Centralized Ghost Record Cleanup
-             ledgerModel.cleanupGhostRecords(LIBRARY_DIR);
+             // Centralized Ghost Record Cleanup (skip while library scanner is actively moving files)
+             if (!libraryScannerService.getScanStatus().isScanning) {
+               ledgerModel.cleanupGhostRecords(LIBRARY_DIR);
+             }
 
              enrichedChannels = channels.map((ch: any) => {
                  return {

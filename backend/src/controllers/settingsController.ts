@@ -16,11 +16,18 @@ const settingsController = {
     try {
       const updates = req.body; // Expecting { key1: val1, key2: val2 }
       
-      const allowedKeys = ['output_template', 'missing_tag_action', 'validation_mode', 'flacapi_endpoint'];
+      const allowedKeys = [
+        'missing_tag_action',
+        'validation_mode',
+        'flacapi_endpoint',
+        'auto_enrich_metadata',
+        'auto_cover_art',
+        'acoustid_api_key'
+      ];
       
       for (const [key, value] of Object.entries(updates)) {
         if (allowedKeys.includes(key)) {
-          settingsModel.updateSetting(key, value as string);
+          settingsModel.updateSetting(key, value === null || value === undefined ? '' : String(value));
         }
       }
 
