@@ -1,95 +1,101 @@
+<div align="center">
+
 # 🛰️ Sonargate
 
-**Sonargate** is a lightweight, self-hosted, monolithic audio ingestion gateway designed for high-fidelity media collectors. It automates the complex pipeline of discovering, validating, and organizing high-quality audio (FLAC) from Telegram channels and local uploads into a structured library optimized for streaming servers like **Navidrome**, **Airsonic**, or **Plex**.
+**A lightweight, self-hosted lossless audio ingestion gateway for high-fidelity music collectors.**
+
+Discover, validate, enrich, deduplicate, and organize FLAC audio from Telegram channels, lossless search providers, and local uploads into a clean library ready for **Navidrome**, **Plex**, **Jellyfin**, or **Airsonic**.
+
+![Node.js 22+](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=node.js&logoColor=white)
+![Docker Multi-Arch](https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-2496ED?style=flat-square&logo=docker&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
+
+</div>
 
 ---
 
-## 🌟 Key Features
+## ✨ Highlights
 
-*   **⚡ High-Performance MTProto Ingestion**: Leverages `GramJS` to bypass standard Telegram Bot API limits (20MB), using **Zero-RAM streaming** to download multi-gigabyte files directly to disk.
-*   **🔍 Lossless Catalog Search & Downloader**: Direct asynchronous search integration supporting **Apple Music**, **Spotify Web**, **Tidal**, and **Qobuz** with active provider status/health indicators and auto-ingest routing.
-*   **📤 Bulk Local Uploads**: Enhanced local ingestion zone supporting **drag-and-drop for multiple files or entire folders** with real-time batch processing feedback.
-*   **📂 Automated Library Organization**: Automatically parses FLAC tags to build a structured folder hierarchy: `/library/{Artist}/{Album}/{Track} - {Title}.flac`.
-*   **🛡️ Multi-Tier Deduplication**: 
-    *   **Tier 1**: Channel-qualified Telegram Message ID tracking (`tg_{channel}_{id}`) or upstream ISRC checking to prevent collisions across sources.
-    *   **Tier 2**: SHA-256 Content Hashing to detect identical files even if they have different names or sources.
-*   **🛠️ Interactive Management**: 
-    *   **System Stats Dashboard**: Real-time grid showing total library size, ingestion progress, and system health metrics.
-    *   **In-flight Progress Tracking**: Real-time percentage bars for active Telegram downloads and discovery feedback.
-    *   **Self-Healing Ledger**: Automatically cleans up "ghost" records if files are manually deleted from the library.
-    *   **Non-Blocking Startup**: Optimized background initialization ensures the UI and API are available instantly even during complex syncs.
-*   **🛡️ Multi-Layer Security**: JWT-based authentication with `HttpOnly` cookies, strict `SameSite` policies, and confirmation guardrails for all critical system actions.
-*   **🎨 Premium Branding**: Custom-designed visual identity with a modern favicon, high-fidelity polished dropdowns, and a consistent glassmorphic design system.
-*   **💾 Hybrid Storage Optimized**: Built-in logic to handle cross-device transfers, allowing you to use a **fast SSD for staging/hashing** and a large **HDD or NAS for your permanent library**.
+| Capability | What Sonargate Does |
+| :--- | :--- |
+| **⚡ MTProto Telegram Ingestion** | Streams `.flac` files directly to disk via `GramJS` (no 20 MB bot cap), monitors whitelisted channels live, and supports abortable historical sync with per-channel quotas. |
+| **🔍 Lossless Search & Download** | Integrates with an upstream **Flacapi** service for asynchronous search and download across **Apple Music**, **Spotify Web**, **Tidal**, and **Qobuz**. |
+| **📤 Bulk Local Ingestion** | Drag-and-drop multiple `.flac` / ALAC `.m4a` files or entire folders with live upload progress and background validation. |
+| **🧠 Multi-Tier Quality Dedup** | Deduplicates across all sources using **SHA-256**, **FLAC `STREAMINFO` PCM MD5**, validated **ISRC**, and track signatures—automatically upgrading lower-resolution tracks when Hi-Res (`24-bit` / higher sample rate) copies arrive. |
+| **🏷️ Online Metadata & Artwork** | Auto-fills missing tags via **MusicBrainz**, embeds front cover art from **Cover Art Archive**, and supports optional **AcoustID** (`fpcalc`) audio fingerprinting for untagged files. |
+| **📂 Library Back-Feed & Sync** | Indexes existing `/library` collections on startup or on demand (**Scan Library** / **Refresh Library**), prunes empty folders, removes duplicates, and writes an advisory `.sonargate/manifest.jsonl` for DB recovery. |
+| **💾 Hybrid Storage Ready** | Cross-device safe file moves let you keep `/data` and `/staging` on a **fast SSD** while storing `/library` on a **large HDD or NAS**. |
+| **🔐 Secure by Default** | Single-admin setup, `HttpOnly` JWT cookie auth, strict `SameSite` policy, and confirmation guardrails for destructive actions. |
 
 ---
 
-## 🏗️ Technical Architecture
+## 🏗️ Architecture
 
-Sonargate is designed as an **event-driven monolith** to minimize infrastructure overhead.
+Sonargate runs as a single, self-contained **Node.js + Express + SQLite** monolith serving the built **React (Vite)** frontend.
 
 ```mermaid
-graph TD
-    subgraph "External Sources"
-        TG[Telegram Channels]
-        LUP[Local Web Uploads]
-        FA[Flacapi Search Upstreams]
+flowchart LR
+    subgraph Sources["Ingestion Sources"]
+        TG["Telegram Channels\n(GramJS MTProto)"]
+        LUP["Local Web Uploads\n(.flac / ALAC .m4a)"]
+        FA["Flacapi Search\n(Apple / Spotify / Tidal / Qobuz)"]
     end
 
-    subgraph "Sonargate Monolith"
-        E[Express.js API]
-        GS[GramJS Listener]
-        Q[FastQ Processing Queue]
-        D[SQLite Database]
-        FS[Flacapi Poller Service]
+    subgraph Core["Sonargate Monolith"]
+        PRE["Pre-Download Filter\n(Ref & Metadata Match)"]
+        STG["Staging Area\n(/app/staging)"]
+        Q["FastQ Worker\n(Validate · Enrich · Dedup)"]
+        ENR["Online Enrichment\n(MusicBrainz · Cover Art · AcoustID)"]
+        SCAN["Library Scanner\n(Scan / Refresh / Reconcile)"]
+        DB[("SQLite Ledger\n(/app/data)")]
     end
 
-    subgraph "Host Filesystem"
-        S[Staging Area]
-        Lib[Organized Library]
+    subgraph Output["Organized Library (/app/library)"]
+        LIB["{Artist}/{Album}/{Track} - {Title}.flac"]
+        MAN[".sonargate/manifest.jsonl"]
     end
 
-    TG -->|MTProto| GS
-    LUP -->|Multipart| E
-    FA -->|Search/Async Download| E
-    GS -->|Download| S
-    E -->|Upload| S
-    FS -->|Fetch Completed FLAC| S
-    S --> Q
-    Q -->|Metadata & Hash| D
-    Q -->|Validate & Move| Lib
+    TG --> PRE --> STG
+    LUP --> STG
+    FA --> STG
+    STG --> Q
+    Q <--> ENR
+    Q <--> DB
+    Q --> LIB
+    SCAN <--> LIB
+    SCAN <--> DB
+    SCAN --> MAN
+    Q --> MAN
 ```
 
 ---
 
 ## 🚀 Quick Start (Docker)
 
-The recommended way to deploy Sonargate is via Docker Compose.
+### 1. Prerequisites
+- **Docker** and **Docker Compose**
+- Host mount directories writable by UID `1000` (`node` user inside the container)
 
-### 1. Requirements
-*   **Docker** and **Docker Compose** (for production deployment)
-*   **Node.js 22.x LTS** (for development and manual builds)
+### 2. Configure Environment
+```bash
+cp .env.example .env
+```
 
-### 2. Environment Setup
-Sonargate requires a few environment variables for security.
-1.  Copy the example template:
-    ```bash
-    cp .env.example .env
-    ```
-2.  Open `.env` and provide a secure `JWT_SECRET`.
-    *   *Note: Telegram `API_ID` and `API_HASH` are handled via the Web UI after first-run setup.*
-3.  Configure `COOKIE_SECURE` based on your environment:
-    *   Set to `true` (default) for production with HTTPS.
-    *   Set to `false` if running without SSL for local testing.
+Edit `.env` (or export variables directly):
+```env
+# Generate with: openssl rand -base64 32
+JWT_SECRET=your-secret-key-goes-here
 
-### 3. Deployment (Docker)
-Create a `docker-compose.yml`:
+# Set to 'false' if accessing over plain HTTP (local/LAN); 'true' behind HTTPS
+COOKIE_SECURE=false
+```
 
+### 3. Deploy with Docker Compose
 ```yaml
 services:
   sonargate:
-    image: ghcr.io/mrgreen007/sonargate:latest
     container_name: sonargate
+    image: ghcr.io/mrgreen007/sonargate:latest
     ports:
       - "3000:3000"
     volumes:
@@ -99,89 +105,105 @@ services:
     environment:
       - NODE_ENV=production
       - COOKIE_SECURE=false
-      - JWT_SECRET=your_secure_secret_here
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET before starting}
     restart: unless-stopped
 ```
 
-Run the stack:
+Start the container:
 ```bash
-docker-compose up -d
+docker compose up -d
 ```
+
+> [!TIP]
+> Mounting an existing collection with thousands of files? Ensure the host folder is readable and writable by UID `1000` so Sonargate can standardize paths, embed missing tags/artwork, and maintain `.sonargate/manifest.jsonl`.
 
 ### 4. First-Run Setup
-1.  Navigate to `http://localhost:3000`.
-2.  Create your **Admin Account** via the bootstrapping screen.
-3.  Log in and head to **Settings** to configure your Telegram API credentials.
-4.  Authenticate via the **Telegram Integration** card (requires OTP).
+1. Open `http://localhost:3000` and create your **Admin** account.
+2. In **Settings**, configure:
+   - **Telegram API** (`API ID`, `API Hash`, phone OTP, and whitelisted channels)
+   - **Online Metadata Enrichment** & **Missing Cover Art Download** (MusicBrainz / Cover Art Archive)
+   - **AcoustID API Key** *(optional)* for fingerprinting completely untagged tracks
+   - **Flacapi Service URL** *(optional)* to enable upstream lossless search
+3. If you already have `.flac` files in `/library`, Sonargate automatically indexes them in the background on startup (or trigger **Scan Library** / **Refresh Library** anytime from the Dashboard).
 
 ---
 
-## 📂 Volume Structure
+## 📂 Storage & Canonical Layout
 
-| Volume | Description | Recommended Mount |
+Sonargate organizes every completed track into a predictable media-server layout:
+
+```text
+/library/{Artist}/{Album}/{Track} - {Title}.flac
+```
+
+| Volume | Purpose | Recommended Storage |
 | :--- | :--- | :--- |
-| `/app/data` | Stores SQLite database and persistent Telegram sessions. | Local SSD |
-| `/app/staging` | Temporary space where files are validated before being moved. | Local SSD |
-| `/app/library` | The final organized output. | Large HDD / NAS / Media Share |
+| `/app/data` | SQLite ledger (`sonargate.sqlite`), user auth, settings, and Telegram sessions | Fast local SSD |
+| `/app/staging` | Temporary download, hashing, and tag-processing workspace | Fast local SSD |
+| `/app/library` | Canonical music library and advisory `.sonargate/manifest.jsonl` manifest | Large HDD / NAS / Media share |
+
+> [!NOTE]
+> **Scan Library vs. Refresh Library**
+> - **Scan Library**: Incremental scan — fast-skips unchanged indexed files, indexes new files, reconciles missing/moved tracks, and deduplicates incoming additions.
+> - **Refresh Library**: Full verification pass — re-checks every `.flac` in `/library` for duplicates, canonical paths, and missing tags or cover art.
 
 ---
 
-### Development Setup
-If you wish to contribute or build from source:
+## 🛡️ How Deduplication & Upgrades Work
 
-#### 1. Installation
-Sonargate uses **npm workspaces**. You only need to run install at the root:
+1. **Pre-Download Filtering (Telegram)**: Skips known `tg_{channel}_{id}` messages and tracks already matched in the ledger before downloading audio bytes, while still allowing potential **Hi-Res upgrades** (`>40%` larger files when your existing copy is `<24-bit`).
+2. **Post-Download & Library Layers**:
+   - **Tier 1 — Exact File**: `SHA-256` (`content_hash`)
+   - **Tier 2 — Uncompressed Audio**: FLAC `STREAMINFO` `audio_md5` (catches identical audio even when tags, cover art, or compression levels differ)
+   - **Tier 3 — Track Identity**: Validated `ISRC` (with title/duration guard) and normalized `(artist, album, title, duration)` matching
+3. **Quality-Aware Resolution**: Higher `bits_per_sample` (e.g., `24-bit` over `16-bit`), then higher `sample_rate`, automatically replaces the lower-quality file safely without leaving orphans.
+
+---
+
+## 💻 Development Setup
+
+Requires **Node.js 22.x+** (and optionally `fpcalc` / `ffmpeg` on `PATH` if testing AcoustID fingerprinting or ALAC `.m4a` conversion locally outside Docker).
+
 ```bash
+# 1. Install workspace dependencies
 npm install
-```
 
-#### 2. Development Mode
-Start both frontend (Vite) and backend (Nodemon) concurrently from the root:
-```bash
+# 2. Run frontend (Vite :5173) + backend (tsx :3000) in watch mode
 npm run dev
-```
 
-#### 3. Production Build
-To generate a production-ready bundle:
-```bash
-# 1. Build workspaces
+# 3. Verify lint, types, and production bundles
+npm run lint
+npm run typecheck
 npm run build
 
-# 2. Start the unified production server (Ensure JWT_SECRET is in .env)
+# 4. Run unified production server locally (requires .env)
 npm run start
 ```
 
 ---
 
-## 🛠️ CI/CD & Quality Control
+## ⚙️ CI/CD
 
-Sonargate implements a strict quality-first CI/CD pipeline using **GitHub Actions**:
-- **Continuous Integration (`ci.yml`)**: Automatically triggers on pull requests to `main`. It enforces strict linting (`--max-warnings 0`), type checking, and production builds across the entire workspace.
-- **Continuous Deployment (`docker-publish.yml`)**: Automatically builds and pushes a multi-stage Docker image to the **GitHub Container Registry (GHCR)** whenever a new version tag (e.g., `v1.0.0`) is pushed.
-
----
-
+- **CI ([`ci.yml`](.github/workflows/ci.yml))**: Runs `npm run lint` (`--max-warnings 0`), `npm run typecheck`, and `npm run build` on pushes and pull requests to `main`.
+- **Docker Release ([`docker-publish.yml`](.github/workflows/docker-publish.yml))**: Builds, smoke-tests, and publishes multi-arch (`linux/amd64`, `linux/arm64`) images to GHCR when a `v*` tag is pushed.
 
 ---
 
 ## 🗺️ Roadmap
-- [ ] **Multi-user access**: Granular permissions for different librarians.
-- [x] **System Stats Dashboard**: Real-time library metrics and health monitoring.
-- [x] **Stop Sync Button**: Allow aborting long-running historical crawls.
-- [x] **Bulk Local Ingestion**: Support for multiple file/folder drag-and-drop.
-- [x] **Zero-RAM Ingestion**: Streaming binary downloads for high-fidelity audio.
-- [x] **Upstream Lossless Music Search & Downloader**: Direct asynchronous lossless downloads from search providers (Apple Music, Spotify, Tidal, Qobuz).
-- [ ] **Export Playlists**: Generate `.m3u` files from ingestion batches.
-- [ ] **AcoustID Support**: Automatic fingerprinting for files without tags.
+
+- [x] **System Stats Dashboard**: Real-time library size, queue, and scan progress tracking
+- [x] **Stop Sync Button**: Abort long-running historical Telegram crawls
+- [x] **Bulk Local Ingestion**: Multi-file and folder drag-and-drop uploads
+- [x] **Zero-RAM Telegram Downloads**: Direct-to-disk streaming downloads
+- [x] **Lossless Search Integration**: Asynchronous Flacapi search and download routing
+- [x] **Library Back-Feed & Refresh**: Incremental scan, full refresh, and `.sonargate/manifest.jsonl` recovery
+- [x] **Online Enrichment & AcoustID**: MusicBrainz metadata, Cover Art Archive, and `fpcalc` fingerprinting
+- [x] **Quality-Aware Deduplication**: PCM MD5, ISRC, and automatic Hi-Res replacement
+- [ ] **Multi-User Access**: Granular permissions for multiple librarians
 
 ---
 
-## 📜 License
-This project is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
+## 📜 License & Contributing
 
----
-
-## 🤝 Contributing
-Contributions are welcome! Please open an issue or submit a pull request for any bugs or feature requests.
-
-Created with ❤️ by the Sonargate Team.
+Licensed under the **MIT License** — see [LICENSE](LICENSE).  
+Contributions, bug reports, and pull requests are always welcome.
