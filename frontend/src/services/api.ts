@@ -31,7 +31,7 @@ export const fetchApi = async (endpoint: string, options: any = {}) => {
   }
 
   if (!response.ok) {
-    const errorMsg = data?.error || response.statusText || 'An unknown error occurred';
+    const errorMsg = data?.message || data?.error || response.statusText || 'An unknown error occurred';
     throw new Error(errorMsg);
   }
 
@@ -64,7 +64,7 @@ export const uploadWithProgress = (endpoint: string, formData: FormData, onProgr
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(data);
       } else {
-        const errorMsg = data?.error || xhr.statusText || 'Upload failed';
+        const errorMsg = data?.message || data?.error || xhr.statusText || 'Upload failed';
         reject(new Error(errorMsg));
       }
     };

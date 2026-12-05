@@ -19,8 +19,8 @@ Discover, validate, enrich, deduplicate, and organize FLAC audio from Telegram c
 | Capability | What Sonargate Does |
 | :--- | :--- |
 | **⚡ MTProto Telegram Ingestion** | Streams `.flac` files directly to disk via `GramJS` (no 20 MB bot cap), monitors whitelisted channels live, and supports abortable historical sync with per-channel quotas. |
-| **🔍 Lossless Search & Download** | Integrates with an upstream **Flacapi** service for asynchronous search and download across **Apple Music**, **Spotify Web**, **Tidal**, and **Qobuz**. |
-| **📤 Bulk Local Ingestion** | Drag-and-drop multiple `.flac` / ALAC `.m4a` files or entire folders with live upload progress and background validation. |
+| **🔍 Lossless Search & Download** | Integrates with **Flacapi v2** (`mornye://` auth callbacks, URL resolution, and extension downloads across Tidal, Qobuz, Deezer, Amazon, Beatport, YouTube Music, SoundCloud, JioSaavn, and Jellyfin). |
+| **📤 Bulk Local Ingestion** | Drag-and-drop multiple `.flac` files or folders with live upload progress and validation (ALAC `.m4a` uploads are also supported when `ffmpeg` is available). |
 | **🧠 Multi-Tier Quality Dedup** | Deduplicates across all sources using **SHA-256**, **FLAC `STREAMINFO` PCM MD5**, validated **ISRC**, and track signatures—automatically upgrading lower-resolution tracks when Hi-Res (`24-bit` / higher sample rate) copies arrive. |
 | **🏷️ Online Metadata & Artwork** | Auto-fills missing tags via **MusicBrainz**, embeds front cover art from **Cover Art Archive**, and supports optional **AcoustID** (`fpcalc`) audio fingerprinting for untagged files. |
 | **📂 Library Back-Feed & Sync** | Indexes existing `/library` collections on startup or on demand (**Scan Library** / **Refresh Library**), prunes empty folders, removes duplicates, and writes an advisory `.sonargate/manifest.jsonl` for DB recovery. |
@@ -38,7 +38,7 @@ flowchart LR
     subgraph Sources["Ingestion Sources"]
         TG["Telegram Channels\n(GramJS MTProto)"]
         LUP["Local Web Uploads\n(.flac / ALAC .m4a)"]
-        FA["Flacapi Search\n(Apple / Spotify / Tidal / Qobuz)"]
+        FA["Flacapi v2 Search & URL Resolve\n(Tidal / Qobuz / Deezer / Catalog)"]
     end
 
     subgraph Core["Sonargate Monolith"]
@@ -75,6 +75,7 @@ flowchart LR
 ### 1. Prerequisites
 - **Docker** and **Docker Compose**
 - Host mount directories writable by UID `1000` (`node` user inside the container)
+- **Audio Tools (Docker):** Bundled with `libchromaprint-tools` (`fpcalc`) for AcoustID fingerprinting. Native `.flac` ingestion (Telegram, Flacapi with `FORCE_FLAC`, local `.flac`, library scans) works out of the box; `ffmpeg` is only needed if uploading ALAC `.m4a` files directly.
 
 ### 2. Configure Environment
 ```bash
@@ -146,6 +147,21 @@ Sonargate organizes every completed track into a predictable media-server layout
 > **Scan Library vs. Refresh Library**
 > - **Scan Library**: Incremental scan — fast-skips unchanged indexed files, indexes new files, reconciles missing/moved tracks, and deduplicates incoming additions.
 > - **Refresh Library**: Full verification pass — re-checks every `.flac` in `/library` for duplicates, canonical paths, and missing tags or cover art.
+
+---
+
+## 🔒 Environment Variables
+
+| Variable | Description | Default |
+| :--- | :--- | :--- |
+| `JWT_SECRET` | Secret key used to sign and verify JWT auth cookies *(required in production)*. | — |
+| `COOKIE_SECURE` | Set `HttpOnly` auth cookies with `Secure` flag (`false` for HTTP/LAN, `true` behind HTTPS). | `true` in `production` |
+| `NODE_ENV` | Runtime mode (`production` serves the built Vite UI from Express). | `development` |
+| `PORT` | HTTP server port. | `3000` |
+| `DATA_DIR` | Directory storing SQLite database and app data. | `/app/data` (in Docker) |
+| `STAGING_DIR` | Temporary staging directory for downloads, uploads, and tagging. | `/app/staging` (in Docker) |
+| `LIBRARY_DIR` | Organized `.flac` library root directory. | `/app/library` (in Docker) |
+| `DATABASE_PATH` | Explicit path override for the SQLite database file. | `<DATA_DIR>/sonargate.sqlite` |
 
 ---
 

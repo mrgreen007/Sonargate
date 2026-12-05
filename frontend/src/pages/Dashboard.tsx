@@ -132,7 +132,7 @@ export default function Dashboard() {
   const wasScanningRef = useRef(false);
   const userTriggeredScanRef = useRef(false);
 
-  // Sync stats.activeDownloads challenges to globalVerifyJob
+  // Sync stats.activeDownloads challenges to globalVerifyJob without force-closing an open VerificationModal
   useEffect(() => {
     if (!stats?.activeDownloads) return;
     const activeChallengeJob = Object.values(stats.activeDownloads).find(
@@ -148,18 +148,17 @@ export default function Dashboard() {
       };
       setGlobalVerifyJob(newJob);
       localStorage.setItem('sonargate_verify_job', JSON.stringify(newJob));
-    } else if (globalVerifyJob) {
-      // If no challenges are active, check if the current globalVerifyJob's download is active but cleared
+    } else if (globalVerifyJob && !isVerifyModalOpen) {
+      // Clear verification prompt once the modal is closed and no backend challenges remain
       const activeJob = Object.values(stats.activeDownloads).find(
         (job: any) => job.jobId === globalVerifyJob.id
       ) as any;
-      if (activeJob && (!activeJob.pending_auth || activeJob.pending_auth.length === 0)) {
+      if (!activeJob || !activeJob.pending_auth || activeJob.pending_auth.length === 0) {
         setGlobalVerifyJob(null);
         localStorage.removeItem('sonargate_verify_job');
-        setIsVerifyModalOpen(false);
       }
     }
-  }, [stats?.activeDownloads, globalVerifyJob?.id]);
+  }, [stats?.activeDownloads, globalVerifyJob?.id, isVerifyModalOpen]);
 
   // Expiration effect
   useEffect(() => {
@@ -695,9 +694,19 @@ export default function Dashboard() {
       {isVerifyModalOpen && globalVerifyJob && (
         <VerificationModal 
           job={globalVerifyJob} 
-          onClose={() => setIsVerifyModalOpen(false)} 
+          onClose={() => {
+            setIsVerifyModalOpen(false);
+            const hasRemainingChallenge = stats?.activeDownloads
+              ? Object.values(stats.activeDownloads).some((j: any) => j.pending_auth && j.pending_auth.length > 0)
+              : false;
+            if (!hasRemainingChallenge) {
+              setGlobalVerifyJob(null);
+              localStorage.removeItem('sonargate_verify_job');
+            }
+          }} 
           onSaved={() => {
             mutate();
+            mutateStats();
           }} 
         />
       )}
@@ -868,6 +877,57 @@ const TagEditorModal = ({ jobId, onClose, onSaved }: { jobId: string, onClose: (
 const VerificationModal = ({ job, onClose, onSaved }: { job: any, onClose: () => void, onSaved: () => void }) => {
   const [callbackUrl, setCallbackUrl] = useState('');
   const [loading, setLoading] = useState(false);
+  const [verifiedProviders, setVerifiedProviders] = useState<Set<string>>(new Set());
+
+  // Keep snapshot of providers present when the modal opened so verified buttons remain visible while verifying others
+  const [allPendingAuths, setAllPendingAuths] = useState<any[]>(() => {
+    try {
+      return Array.isArray(job.pending_auth)
+        ? job.pending_auth
+        : typeof job.pending_auth === 'string'
+          ? JSON.parse(job.pending_auth)
+          : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const incoming: any[] = Array.isArray(job.pending_auth)
+        ? job.pending_auth
+        : typeof job.pending_auth === 'string'
+          ? JSON.parse(job.pending_auth)
+          : [];
+
+      const incomingSet = new Set(incoming.map((a) => String(a?.extension_id || '').toLowerCase()).filter(Boolean));
+      const newlyRemoved = allPendingAuths
+        .map((item) => String(item?.extension_id || '').toLowerCase())
+        .filter((ext) => ext && !incomingSet.has(ext));
+      if (newlyRemoved.length > 0) {
+        setVerifiedProviders((vp) => {
+          const next = new Set(vp);
+          newlyRemoved.forEach((ext) => next.add(ext));
+          return next;
+        });
+      }
+
+      if (incoming.length > 0) {
+        setAllPendingAuths((prev) => {
+          const byExt = new Map<string, any>();
+          for (const item of prev) {
+            if (item?.extension_id) byExt.set(item.extension_id, item);
+          }
+          for (const item of incoming) {
+            if (item?.extension_id) byExt.set(item.extension_id, item);
+          }
+          return Array.from(byExt.values());
+        });
+      }
+    } catch {
+      // Ignore parse error
+    }
+  }, [job.pending_auth]);
 
   // Prevent background scroll
   useEffect(() => {
@@ -876,12 +936,6 @@ const VerificationModal = ({ job, onClose, onSaved }: { job: any, onClose: () =>
       document.body.style.overflow = '';
     };
   }, []);
-
-  const pendingAuths = Array.isArray(job.pending_auth)
-    ? job.pending_auth
-    : typeof job.pending_auth === 'string'
-      ? JSON.parse(job.pending_auth)
-      : [];
 
   const handleVerify = async () => {
     if (!callbackUrl.trim()) {
@@ -901,12 +955,18 @@ const VerificationModal = ({ job, onClose, onSaved }: { job: any, onClose: () =>
         throw new Error(authRes.message || 'Callback verification failed.');
       }
 
-      toast.success('Session verified successfully!');
+      const msgMatch = typeof authRes.message === 'string' ? authRes.message.match(/extension\s+'([^']+)'/i) : null;
+      if (msgMatch?.[1]) {
+        setVerifiedProviders((prev) => {
+          const next = new Set(prev);
+          next.add(msgMatch[1].toLowerCase());
+          return next;
+        });
+      }
+
+      toast.success(authRes.message || 'Session verified successfully!');
       setCallbackUrl('');
       onSaved();
-      if (pendingAuths.length <= 1) {
-        onClose();
-      }
     } catch (err: any) {
       toast.error(err.message || 'Verification failed.');
     } finally {
@@ -961,12 +1021,14 @@ const VerificationModal = ({ job, onClose, onSaved }: { job: any, onClose: () =>
           
           <div style={{ flex: 1, overflowY: 'auto', minHeight: 0, paddingRight: '4px' }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-              {pendingAuths.map((auth: any, index: number) => {
-                const providerName = auth.extension_id?.replace('-web', '').toUpperCase() || 'PROVIDER';
+              {allPendingAuths.map((auth: any, index: number) => {
+                const extId = String(auth.extension_id || '');
+                const providerName = extId.replace('-web', '').toUpperCase() || 'PROVIDER';
+                const isVerified = verifiedProviders.has(extId.toLowerCase());
                 return (
                   <a 
-                    key={index} 
-                    href={auth.auth_url} 
+                    key={extId || index} 
+                    href={auth.auth_url || '#'} 
                     target="_blank" 
                     rel="noreferrer" 
                     style={{ textDecoration: 'none' }}
@@ -976,9 +1038,9 @@ const VerificationModal = ({ job, onClose, onSaved }: { job: any, onClose: () =>
                       className="btn-primary" 
                       style={{ 
                         padding: '6px 12px', 
-                        background: 'rgba(161, 100, 223, 0.12)', 
-                        border: '1px solid rgba(161, 100, 223, 0.3)', 
-                        color: '#e9d5ff',
+                        background: isVerified ? 'rgba(16, 185, 129, 0.16)' : 'rgba(161, 100, 223, 0.12)', 
+                        border: isVerified ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(161, 100, 223, 0.3)', 
+                        color: isVerified ? '#6ee7b7' : '#e9d5ff',
                         fontSize: '0.75rem', 
                         fontWeight: 600,
                         cursor: 'pointer',
@@ -986,10 +1048,11 @@ const VerificationModal = ({ job, onClose, onSaved }: { job: any, onClose: () =>
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
+                        gap: '4px',
                         height: 'auto'
                       }}
                     >
-                      {providerName}
+                      {isVerified ? `✓ ${providerName}` : providerName}
                     </button>
                   </a>
                 );
@@ -1007,7 +1070,7 @@ const VerificationModal = ({ job, onClose, onSaved }: { job: any, onClose: () =>
               style={{ fontSize: '0.8rem', minHeight: '60px', width: '100%', resize: 'vertical', fontFamily: 'monospace', padding: '8px' }} 
               value={callbackUrl} 
               onChange={e => setCallbackUrl(e.target.value)} 
-              placeholder="Paste link starting with spotiflac://..."
+              placeholder="Paste link starting with mornye://session-grant?... or mornye://callback?..."
               disabled={loading}
             />
           </div>
@@ -1018,7 +1081,7 @@ const VerificationModal = ({ job, onClose, onSaved }: { job: any, onClose: () =>
               onClick={onClose}
               disabled={loading}
             >
-              Cancel
+              Done
             </button>
             <button 
               style={{ flex: 1.5, padding: '10px', borderRadius: '6px', border: 'none', background: 'linear-gradient(135deg, #a164df 0%, #7625df 100%)', color: '#fff', fontSize: '0.9rem', fontWeight: 600, cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 4px 12px rgba(118, 37, 223, 0.3)' }} 

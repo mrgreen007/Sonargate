@@ -344,6 +344,10 @@ const ingestionController = {
         }
       }
 
+      if (job.source_type === 'FLACAPI') {
+        void flacapiService.cancelAndClearItem(job);
+      }
+
       ledgerModel.deleteJob(id);
       manifestService.compactFromLedgerRows(ledgerModel.getCompletedEntries());
 

@@ -6,17 +6,72 @@ import { Search, Download, Music, Radio, Loader, RefreshCw } from 'lucide-react'
 
 const fetcher = (url: string) => fetchApi(url);
 
+const FLACAPI_SEARCH_PROVIDERS = [
+  { id: 'tidal-web', label: 'Tidal' },
+  { id: 'qobuz-web', label: 'Qobuz' },
+  { id: 'deezer', label: 'Deezer' },
+  { id: 'apple-music', label: 'Apple Music (Catalog)' },
+  { id: 'spotify-web', label: 'Spotify Web (Catalog)' },
+  { id: 'amazon', label: 'Amazon Music' },
+  { id: 'beatport', label: 'Beatport' },
+  { id: 'ytmusic-spotiflac', label: 'YouTube Music' },
+  { id: 'soundcloud', label: 'SoundCloud' },
+  { id: 'jiosaavn', label: 'JioSaavn' },
+  { id: 'jellyfin', label: 'Jellyfin' }
+];
+
+const FLACAPI_DOWNLOAD_PROVIDERS = [
+  { id: '', label: 'Auto (Server Priority)' },
+  { id: 'tidal-web', label: 'Tidal' },
+  { id: 'qobuz-web', label: 'Qobuz' },
+  { id: 'deezer', label: 'Deezer' },
+  { id: 'amazon', label: 'Amazon Music' },
+  { id: 'beatport', label: 'Beatport' },
+  { id: 'ytmusic-spotiflac', label: 'YouTube Music' },
+  { id: 'soundcloud', label: 'SoundCloud' },
+  { id: 'jiosaavn', label: 'JioSaavn' },
+  { id: 'jellyfin', label: 'Jellyfin' }
+];
+
+const normalizeTrackMeta = (track: any) => {
+  const trackName = typeof track?.name === 'string' ? track.name : typeof track?.title === 'string' ? track.title : '';
+  const rawArtists = track?.artists ?? track?.artist;
+  const artistName =
+    typeof rawArtists === 'string'
+      ? rawArtists
+      : Array.isArray(rawArtists)
+        ? rawArtists.map((a) => (typeof a === 'string' ? a : a?.name || '')).filter(Boolean).join(', ')
+        : rawArtists?.name
+          ? String(rawArtists.name)
+          : '';
+  const albumName =
+    typeof track?.album_name === 'string'
+      ? track.album_name
+      : typeof track?.album === 'string'
+        ? track.album
+        : track?.album?.name || '';
+  const coverUrl =
+    (typeof track?.images === 'string' && track.images) ||
+    (typeof track?.cover_url === 'string' && track.cover_url) ||
+    track?.album?.images?.[0]?.url ||
+    '';
+  const trackKey = String(track?.id || track?.isrc || `${artistName}-${trackName}`);
+
+  return { trackName, artistName, albumName, coverUrl, trackKey };
+};
+
 export default function FlacapiSearch({ stats, onDownloadSuccess }: { stats?: any; onDownloadSuccess?: () => void }) {
   const { data: settings } = useSWR('/settings', fetcher);
   
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [service, setService] = useState('apple-music');
+  const [service, setService] = useState('tidal-web');
+  const [downloadService, setDownloadService] = useState('');
   const [quality, setQuality] = useState('LOSSLESS');
   const [isSearching, setIsSearching] = useState(false);
   const [results, setResults] = useState<any[]>([]);
   const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
-  const [pendingDownloadIds, setPendingDownloadIds] = useState<Set<string>>(new Set());
+  const [pendingDownloadIds, setPendingDownloadIds] = useState<Record<string, number>>({});
 
   // Health check state
   const [healthStatus, setHealthStatus] = useState<string>('checking');
@@ -58,44 +113,53 @@ export default function FlacapiSearch({ stats, onDownloadSuccess }: { stats?: an
     };
   }, [isOpen]);
 
-  // Sync downloadingIds with active progress data from the backend
+  // Sync downloadingIds with active progress data from the backend (keep side effects outside state updaters)
   useEffect(() => {
+    const now = Date.now();
+    const nextDownloading = new Set<string>();
+    const nextPending: Record<string, number> = { ...pendingDownloadIds };
+    let pendingChanged = false;
+
     if (progressData) {
-      setDownloadingIds(prev => {
-        let changed = false;
-        const next = new Set(prev);
-        const nextPending = new Set(pendingDownloadIds);
-
-        // Add active downloads from backend and clear from pending once they appear
-        for (const trackId of Object.keys(progressData)) {
-          if (!next.has(trackId)) {
-            next.add(trackId);
-            changed = true;
+      for (const [trackId, entry] of Object.entries<any>(progressData)) {
+        if (entry?.is_downloading) {
+          nextDownloading.add(trackId);
+          if (trackId in nextPending) {
+            delete nextPending[trackId];
+            pendingChanged = true;
           }
-          if (nextPending.has(trackId)) {
-            nextPending.delete(trackId);
-          }
+        } else if (trackId in nextPending) {
+          // Download already settled/failed (e.g. verification_required before first UI poll)
+          delete nextPending[trackId];
+          pendingChanged = true;
         }
-
-        if (nextPending.size !== pendingDownloadIds.size) {
-          setPendingDownloadIds(nextPending);
-        }
-
-        // Remove completed/failed downloads (only if not currently pending/dispatched)
-        for (const trackId of prev) {
-          if (!progressData[trackId] && !nextPending.has(trackId)) {
-            next.delete(trackId);
-            changed = true;
-            if (onDownloadSuccess) {
-              onDownloadSuccess();
-            }
-          }
-        }
-
-        return changed ? next : prev;
-      });
+      }
     }
-  }, [progressData, pendingDownloadIds, onDownloadSuccess]);
+
+    for (const [trackId, dispatchedAt] of Object.entries(nextPending)) {
+      if (now - dispatchedAt > 15000) {
+        delete nextPending[trackId];
+        pendingChanged = true;
+      } else {
+        nextDownloading.add(trackId);
+      }
+    }
+
+    const finishedAny = Array.from(downloadingIds).some((id) => !nextDownloading.has(id));
+    const downloadingChanged =
+      nextDownloading.size !== downloadingIds.size ||
+      Array.from(nextDownloading).some((id) => !downloadingIds.has(id));
+
+    if (pendingChanged) {
+      setPendingDownloadIds(nextPending);
+    }
+    if (downloadingChanged) {
+      setDownloadingIds(nextDownloading);
+    }
+    if (finishedAny && onDownloadSuccess) {
+      onDownloadSuccess();
+    }
+  }, [progressData, downloadingIds, pendingDownloadIds, onDownloadSuccess]);
 
   // Only render if flacapi_endpoint is configured
   if (!settings || !settings.flacapi_endpoint) {
@@ -104,20 +168,38 @@ export default function FlacapiSearch({ stats, onDownloadSuccess }: { stats?: an
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!query.trim()) return;
+    const trimmed = query.trim();
+    if (!trimmed) return;
 
     setIsSearching(true);
     setResults([]);
     try {
-      const data = await fetchApi('/flacapi/search', {
-        method: 'POST',
-        body: {
-          service,
-          query,
-          options: { type: 'track' }
-        }
-      });
-      setResults(data || []);
+      if (/^https?:\/\//i.test(trimmed)) {
+        const resolved = await fetchApi('/flacapi/catalog/resolve-url', {
+          method: 'POST',
+          body: { url: trimmed }
+        });
+        const normalized = Array.isArray(resolved)
+          ? resolved
+          : Array.isArray(resolved?.tracks)
+            ? resolved.tracks
+            : resolved?.track
+              ? [resolved.track]
+              : resolved?.id || resolved?.name
+                ? [resolved]
+                : [];
+        setResults(normalized);
+      } else {
+        const data = await fetchApi('/flacapi/search', {
+          method: 'POST',
+          body: {
+            service,
+            query: trimmed,
+            options: { type: 'track' }
+          }
+        });
+        setResults(Array.isArray(data) ? data : []);
+      }
     } catch (err: any) {
       toast.error(err.message || 'Search failed');
     } finally {
@@ -126,29 +208,31 @@ export default function FlacapiSearch({ stats, onDownloadSuccess }: { stats?: an
   };
 
   const handleDownload = async (track: any) => {
-    if (!track.isrc) {
-      toast.error("Cannot download track: ISRC is missing.");
+    const { trackName, artistName, albumName, trackKey } = normalizeTrackMeta(track);
+
+    if (!track.isrc && (!trackName || !artistName)) {
+      toast.error('Cannot download track: missing both ISRC and track/artist metadata.');
       return;
     }
 
     setDownloadingIds(prev => {
       const next = new Set(prev);
-      next.add(track.id);
+      next.add(trackKey);
       return next;
     });
-    setPendingDownloadIds(prev => {
-      const next = new Set(prev);
-      next.add(track.id);
-      return next;
-    });
+    setPendingDownloadIds(prev => ({ ...prev, [trackKey]: Date.now() }));
 
     try {
       await fetchApi('/flacapi/download', {
         method: 'POST',
         body: {
-          isrc: track.isrc,
-          quality: quality,
-          track_id: track.id
+          isrc: track.isrc || undefined,
+          track_name: trackName || undefined,
+          artist_name: artistName || undefined,
+          album_name: albumName || undefined,
+          quality,
+          service: downloadService || undefined,
+          track_id: trackKey
         }
       });
       toast.success(`Download dispatched successfully.`);
@@ -156,12 +240,12 @@ export default function FlacapiSearch({ stats, onDownloadSuccess }: { stats?: an
       toast.error(err.message || 'Download initiation failed.');
       setDownloadingIds(prev => {
         const next = new Set(prev);
-        next.delete(track.id);
+        next.delete(trackKey);
         return next;
       });
       setPendingDownloadIds(prev => {
-        const next = new Set(prev);
-        next.delete(track.id);
+        const next = { ...prev };
+        delete next[trackKey];
         return next;
       });
     }
@@ -272,8 +356,8 @@ export default function FlacapiSearch({ stats, onDownloadSuccess }: { stats?: an
             )}
 
             <form onSubmit={handleSearch} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <div style={{ display: 'flex', gap: '12px' }}>
-                <div style={{ flex: 1 }}>
+              <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                <div style={{ flex: 1, minWidth: '140px' }}>
                   <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '6px' }}>Search Provider</label>
                   <select 
                     className="form-select" 
@@ -282,13 +366,26 @@ export default function FlacapiSearch({ stats, onDownloadSuccess }: { stats?: an
                     style={{ width: '100%', fontSize: '0.9rem', padding: '10px' }}
                     disabled={isDownloading}
                   >
-                    <option value="apple-music">Apple Music</option>
-                    <option value="spotify-web">Spotify Web</option>
-                    <option value="tidal-web">Tidal</option>
-                    <option value="qobuz-web">Qobuz</option>
+                    {FLACAPI_SEARCH_PROVIDERS.map(p => (
+                      <option key={p.id} value={p.id}>{p.label}</option>
+                    ))}
                   </select>
                 </div>
-                <div style={{ flex: 1 }}>
+                <div style={{ flex: 1, minWidth: '140px' }}>
+                  <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '6px' }}>Download Source</label>
+                  <select 
+                    className="form-select" 
+                    value={downloadService}
+                    onChange={(e) => setDownloadService(e.target.value)}
+                    style={{ width: '100%', fontSize: '0.9rem', padding: '10px' }}
+                    disabled={isDownloading}
+                  >
+                    {FLACAPI_DOWNLOAD_PROVIDERS.map(p => (
+                      <option key={p.id || 'auto'} value={p.id}>{p.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div style={{ flex: 1, minWidth: '140px' }}>
                   <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '6px' }}>Download Quality</label>
                   <select 
                     className="form-select" 
@@ -299,6 +396,7 @@ export default function FlacapiSearch({ stats, onDownloadSuccess }: { stats?: an
                   >
                     <option value="LOSSLESS">LOSSLESS</option>
                     <option value="HI_RES_LOSSLESS">HI-RES LOSSLESS</option>
+                    <option value="HI_RES">HI-RES</option>
                   </select>
                 </div>
               </div>
@@ -306,7 +404,7 @@ export default function FlacapiSearch({ stats, onDownloadSuccess }: { stats?: an
                 <input 
                   type="text" 
                   className="form-input" 
-                  placeholder={isDownloading ? "Download in progress..." : "Search track or artist..."}
+                  placeholder={isDownloading ? "Download in progress..." : "Search track, artist, or paste track URL..."}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   style={{ flex: 1, fontSize: '0.9rem', padding: '10px' }}
@@ -321,10 +419,17 @@ export default function FlacapiSearch({ stats, onDownloadSuccess }: { stats?: an
 
             {/* Results List */}
             <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', paddingRight: '4px', minHeight: '150px' }}>
-              {results.length > 0 ? results.map((track) => (
-                <div key={track.id} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.05)', borderRadius: '8px' }}>
-                  {track.images ? (
-                    <img src={track.images} alt={track.name} style={{ width: '48px', height: '48px', borderRadius: '6px', objectFit: 'cover' }} />
+              {results.length > 0 ? results.map((track, idx) => {
+                const { trackName, artistName, coverUrl, trackKey } = normalizeTrackMeta(track);
+                const canDownload = Boolean(track.isrc || (trackName && artistName));
+                const activeEntry = progressData?.[trackKey];
+                const isThisDownloading = downloadingIds.has(trackKey);
+                const pct = typeof activeEntry?.progress === 'number' ? Math.round(activeEntry.progress) : 0;
+
+                return (
+                <div key={`${trackKey}-${idx}`} style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.05)', borderRadius: '8px' }}>
+                  {coverUrl ? (
+                    <img src={coverUrl} alt={trackName} style={{ width: '48px', height: '48px', borderRadius: '6px', objectFit: 'cover' }} />
                   ) : (
                     <div style={{ width: '48px', height: '48px', borderRadius: '6px', background: 'rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                       <Music size={20} color="rgba(255,255,255,0.5)" />
@@ -332,11 +437,11 @@ export default function FlacapiSearch({ stats, onDownloadSuccess }: { stats?: an
                   )}
                   
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: 600, fontSize: '0.9rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={track.name}>
-                      {track.name}
+                    <div style={{ fontWeight: 600, fontSize: '0.9rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={trackName}>
+                      {trackName}
                     </div>
-                    <div style={{ color: 'var(--text-muted)', fontSize: '0.8rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={track.artists}>
-                      {track.artists}
+                    <div style={{ color: 'var(--text-muted)', fontSize: '0.8rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={artistName}>
+                      {artistName}
                     </div>
                   </div>
 
@@ -345,49 +450,59 @@ export default function FlacapiSearch({ stats, onDownloadSuccess }: { stats?: an
                     style={{ 
                       padding: '6px 12px', 
                       fontSize: '0.8rem', 
-                      width: '105px',
+                      width: '112px',
                       flexShrink: 0,
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      background: downloadingIds.has(track.id) 
+                      background: isThisDownloading 
                         ? 'rgba(161, 100, 223, 0.2)' 
                         : downloadingIds.size > 0 
                           ? 'rgba(255,255,255,0.02)' 
                           : 'rgba(255,255,255,0.08)',
-                      color: downloadingIds.size > 0 && !downloadingIds.has(track.id) ? 'var(--text-muted)' : 'inherit',
-                      cursor: downloadingIds.size > 0 ? 'not-allowed' : 'pointer',
+                      color: downloadingIds.size > 0 && !isThisDownloading ? 'var(--text-muted)' : 'inherit',
+                      cursor: downloadingIds.size > 0 || !canDownload ? 'not-allowed' : 'pointer',
                       position: 'relative', 
                       overflow: 'hidden',
                       border: '1px solid rgba(255,255,255,0.05)'
                     }}
                     onClick={() => handleDownload(track)}
-                    disabled={downloadingIds.size > 0 || !track.isrc}
-                    title={!track.isrc ? "ISRC not available for this track" : downloadingIds.has(track.id) ? "Downloading..." : downloadingIds.size > 0 ? "Another download is in progress" : "Download to staging"}
+                    disabled={downloadingIds.size > 0 || !canDownload}
+                    title={
+                      !canDownload
+                        ? 'Missing ISRC and track/artist metadata'
+                        : isThisDownloading
+                          ? `${activeEntry?.stage || activeEntry?.status || 'downloading'}${activeEntry?.speed_mbps ? ` (${activeEntry.speed_mbps} MB/s)` : ''}`
+                          : downloadingIds.size > 0
+                            ? 'Another download is in progress'
+                            : 'Download to staging'
+                    }
                   >
-                    {downloadingIds.has(track.id) && (
+                    {isThisDownloading && (
                       <div 
                         style={{ 
                           position: 'absolute', 
                           top: 0, 
                           left: 0, 
                           bottom: 0, 
-                          right: 0,
-                          background: 'rgba(161, 100, 223, 0.15)', 
+                          width: `${Math.min(100, Math.max(0, pct))}%`,
+                          background: 'rgba(161, 100, 223, 0.25)', 
+                          transition: 'width 0.3s ease',
                           zIndex: 0 
                         }} 
                       />
                     )}
                     <span style={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      {downloadingIds.has(track.id) ? <Loader size={14} className="spin" /> : <Download size={14} />} 
-                      {downloadingIds.has(track.id) ? 
-                        (progressData?.[track.id]?.status === 'finalizing' ? 'Finalizing' : 'In Progress') : 
+                      {isThisDownloading ? <Loader size={14} className="spin" /> : <Download size={14} />} 
+                      {isThisDownloading ? 
+                        (activeEntry?.status === 'finalizing' ? 'Finalizing' : pct > 0 ? `${pct}%` : 'In Progress') : 
                         'Download'
                       }
                     </span>
                   </button>
                 </div>
-              )) : (
+                );
+              }) : (
                 !isSearching && query && <div style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '40px' }}>No results found</div>
               )}
             </div>

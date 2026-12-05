@@ -9,15 +9,86 @@ import { STAGING_DIR, ensureAppDirectories } from '../utils/paths';
 
 ensureAppDirectories();
 
+export const FLACAPI_DOWNLOAD_PROVIDERS = [
+  'tidal-web',
+  'qobuz-web',
+  'deezer',
+  'amazon',
+  'beatport',
+  'ytmusic-spotiflac',
+  'soundcloud',
+  'jiosaavn',
+  'jellyfin'
+] as const;
+
+export const FLACAPI_DOWNLOAD_PROVIDER_SET = new Set<string>(FLACAPI_DOWNLOAD_PROVIDERS);
+export const FLACAPI_ITEM_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export const getFlacapiBaseUrl = (): string | null => {
+  const endpoint = settingsModel.getSetting('flacapi_endpoint');
+  if (!endpoint || !endpoint.trim()) return null;
+  return endpoint.trim().replace(/\/+$/, '');
+};
+
+export const extractFlacapiErrorMessage = async (res: globalThis.Response, fallback: string): Promise<string> => {
+  try {
+    const data = (await res.json()) as any;
+    return data?.message || data?.error || fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const parseContentDispositionFilename = (disposition: string | null): string | null => {
+  if (!disposition) return null;
+
+  // Prefer RFC 5987 filename*=UTF-8''... when present
+  const extMatch = disposition.match(/filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;\r\n]+)/i);
+  if (extMatch && extMatch[1]) {
+    try {
+      const decoded = decodeURIComponent(extMatch[1].trim().replace(/^"|"$/g, ''));
+      const base = path.basename(decoded);
+      if (base) return base;
+    } catch {
+      // Fall back to standard filename="..."
+    }
+  }
+
+  const stdMatch = disposition.match(/filename\s*=\s*"?([^";\r\n]+)"?/i);
+  if (stdMatch && stdMatch[1]) {
+    const base = path.basename(stdMatch[1].trim());
+    if (base) return base;
+  }
+
+  return null;
+};
+
 interface ProgressInfo {
   progress: number;
+  bytes_received: number;
+  bytes_total: number;
+  speed_mbps: number;
+  stage: string;
+  is_downloading: boolean;
   trackId: string;
   status: string;
   pending_auth?: any[];
   error?: string;
 }
 
+interface PendingAuthChallenge {
+  jobId: string;
+  trackId: string;
+  original_filename: string;
+  created_at: string;
+  pending_auth: any[];
+  error?: string;
+  updatedAt: number;
+}
+
+const PENDING_AUTH_TTL_MS = 10 * 60 * 1000;
 const activeProgress = new Map<string, ProgressInfo>();
+const pendingAuthChallenges = new Map<string, PendingAuthChallenge>();
 const processingJobs = new Set<string>();
 let pollingIntervalId: NodeJS.Timeout | null = null;
 let isPolling = false;
@@ -45,10 +116,18 @@ const flacapiService = {
     isPolling = true;
 
     try {
-      const endpoint = settingsModel.getSetting('flacapi_endpoint');
+      const endpoint = getFlacapiBaseUrl();
       if (!endpoint) {
         isPolling = false;
         return;
+      }
+
+      // Prune stale CAPTCHA challenges
+      const now = Date.now();
+      for (const [id, challenge] of pendingAuthChallenges.entries()) {
+        if (now - challenge.updatedAt > PENDING_AUTH_TTL_MS) {
+          pendingAuthChallenges.delete(id);
+        }
       }
 
       // Query jobs with status = 'DOWNLOADING' and source_type = 'FLACAPI'
@@ -81,7 +160,7 @@ const flacapiService = {
   checkJobProgress: async (job: any, endpoint: string) => {
     try {
       const url = `${endpoint}/api/v1/download/progress?itemId=${encodeURIComponent(job.source_reference)}`;
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
       
       if (!res.ok) {
         if (res.status === 404 || res.status === 410) {
@@ -97,13 +176,23 @@ const flacapiService = {
       const data = (await res.json()) as any;
       const status = data.status || 'preparing';
       const progress = typeof data.progress === 'number' ? data.progress : 0.0;
+      const bytesReceived = typeof data.bytes_received === 'number' ? data.bytes_received : 0;
+      const bytesTotal = typeof data.bytes_total === 'number' ? data.bytes_total : 0;
+      const speedMbps = typeof data.speed_mbps === 'number' ? data.speed_mbps : 0.0;
+      const stage = typeof data.stage === 'string' ? data.stage : '';
+      const isDownloadingFlag = typeof data.is_downloading === 'boolean' ? data.is_downloading : false;
       const errorMsg = data.error || 'Flacapi download failed';
 
-      const hasAuth = data.pending_auth && data.pending_auth.length > 0;
+      const hasAuth = Array.isArray(data.pending_auth) && data.pending_auth.length > 0;
 
       // Update progress state
       activeProgress.set(job.id, {
         progress,
+        bytes_received: bytesReceived,
+        bytes_total: bytesTotal,
+        speed_mbps: speedMbps,
+        stage,
+        is_downloading: isDownloadingFlag,
         trackId: job.source_channel || '', // track_id was stored in source_channel
         status,
         pending_auth: hasAuth ? data.pending_auth : undefined,
@@ -111,9 +200,21 @@ const flacapiService = {
       });
 
       if (status === 'completed') {
+        pendingAuthChallenges.delete(job.id);
         console.log(`[Flacapi Service] Job ${job.id} download completed on Flacapi server. Fetching file...`);
         await flacapiService.retrieveFinalizedFile(job, endpoint);
       } else if (status === 'failed') {
+        if (hasAuth) {
+          pendingAuthChallenges.set(job.id, {
+            jobId: job.id,
+            trackId: job.source_channel || job.id,
+            original_filename: job.original_filename,
+            created_at: job.created_at,
+            pending_auth: data.pending_auth,
+            error: errorMsg,
+            updatedAt: Date.now()
+          });
+        }
         console.error(`[Flacapi Service] Job ${job.id} failed on Flacapi server: ${errorMsg}`);
         ledgerModel.updateJobStatus(job.id, 'FAILED', null, errorMsg);
         activeProgress.delete(job.id);
@@ -130,18 +231,18 @@ const flacapiService = {
       const fileRes = await fetch(fileUrl);
 
       if (!fileRes.ok) {
-        throw new Error(`Failed to download binary file: HTTP ${fileRes.status} ${fileRes.statusText}`);
+        if (fileRes.status === 409) {
+          // Download/finalization still active on Flacapi server; retry on next poll tick
+          console.log(`[Flacapi Service] File for job ${job.id} still finalizing (409). Retrying on next poll.`);
+          return;
+        }
+        const errDetail = await extractFlacapiErrorMessage(fileRes, `HTTP ${fileRes.status} ${fileRes.statusText}`);
+        throw new Error(`Failed to download binary file (${fileRes.status}): ${errDetail}`);
       }
 
-      // Read Content-Disposition for filename safely
+      // Read Content-Disposition for filename safely (including RFC 5987 filename*=UTF-8'')
       const disposition = fileRes.headers.get('content-disposition');
-      let originalFilename = job.original_filename || 'downloaded_track.flac';
-      if (disposition && disposition.includes('filename=')) {
-        const match = disposition.match(/filename="?([^";\r\n]+)"?/i);
-        if (match && match[1]) {
-          originalFilename = path.basename(match[1].trim()) || originalFilename;
-        }
-      }
+      const originalFilename = parseContentDispositionFilename(disposition) || job.original_filename || 'downloaded_track.flac';
 
       // Stream to temp staging file
       const buffer = await fileRes.arrayBuffer();
@@ -176,9 +277,9 @@ const flacapiService = {
       fs.renameSync(tempPath, finalStagingPath);
       const stats = fs.statSync(finalStagingPath);
 
-      // Extract ISRC from original_filename placeholder if present to store it in source_reference permanently
-      let isrc: string | null = null;
-      if (job.original_filename && job.original_filename.startsWith('ISRC: ')) {
+      // Preserve ISRC from job column or placeholder filename
+      let isrc: string | null = job.isrc || null;
+      if (!isrc && job.original_filename && job.original_filename.startsWith('ISRC: ')) {
         isrc = job.original_filename.substring('ISRC: '.length);
       }
 
@@ -207,12 +308,12 @@ const flacapiService = {
 
   checkHealth: async (): Promise<{ status: string; detail?: string }> => {
     try {
-      const endpoint = settingsModel.getSetting('flacapi_endpoint');
+      const endpoint = getFlacapiBaseUrl();
       if (!endpoint) {
         return { status: 'offline', detail: 'Flacapi endpoint is not configured in settings.' };
       }
 
-      const res = await fetch(`${endpoint}/health`);
+      const res = await fetch(`${endpoint}/health`, { signal: AbortSignal.timeout(5000) });
       if (!res.ok) {
         return { status: 'offline', detail: `Server returned status ${res.status}` };
       }
@@ -255,10 +356,86 @@ const flacapiService = {
     return Math.round(total / activeProgress.size);
   },
 
+  cancelAndClearItem: async (job: any) => {
+    activeProgress.delete(job.id);
+    pendingAuthChallenges.delete(job.id);
+    if (job?.status !== 'DOWNLOADING' || !job?.source_reference) return;
+
+    const endpoint = getFlacapiBaseUrl();
+    if (!endpoint) return;
+
+    const body = JSON.stringify({ itemId: job.source_reference });
+    const headers = { 'Content-Type': 'application/json' };
+    try {
+      await fetch(`${endpoint}/api/v1/download/item/cancel`, { method: 'POST', headers, body });
+      await fetch(`${endpoint}/api/v1/download/item/clear`, { method: 'POST', headers, body });
+    } catch {
+      // Best-effort remote cleanup when deleting a ledger row
+    }
+  },
+
+  clearVerifiedExtension: (extensionId?: string) => {
+    if (!extensionId) {
+      flacapiService.clearPendingAuth();
+      return;
+    }
+    const target = extensionId.trim().toLowerCase();
+    for (const [id, ch] of pendingAuthChallenges.entries()) {
+      const remaining = ch.pending_auth.filter((a: any) => String(a?.extension_id || '').toLowerCase() !== target);
+      if (remaining.length === 0) {
+        pendingAuthChallenges.delete(id);
+      } else {
+        ch.pending_auth = remaining;
+      }
+    }
+    for (const info of activeProgress.values()) {
+      if (info.pending_auth) {
+        const remaining = info.pending_auth.filter((a: any) => String(a?.extension_id || '').toLowerCase() !== target);
+        info.pending_auth = remaining.length > 0 ? remaining : undefined;
+      }
+    }
+  },
+
+  clearPendingAuth: (trackId?: string) => {
+    if (!trackId) {
+      pendingAuthChallenges.clear();
+      for (const info of activeProgress.values()) {
+        info.pending_auth = undefined;
+      }
+      return;
+    }
+    for (const [id, ch] of pendingAuthChallenges.entries()) {
+      if (ch.trackId === trackId || ch.jobId === trackId) {
+        pendingAuthChallenges.delete(id);
+      }
+    }
+    for (const [id, info] of activeProgress.entries()) {
+      if (info.trackId === trackId || id === trackId) {
+        info.pending_auth = undefined;
+      }
+    }
+  },
+
   getProgressMap: () => {
-    const progressMap: Record<string, { jobId: string; original_filename: string; created_at: string; progress: number; is_downloading: boolean; status: string; pending_auth?: any[]; error?: string }> = {};
+    const progressMap: Record<
+      string,
+      {
+        jobId: string;
+        original_filename: string;
+        created_at: string;
+        progress: number;
+        bytes_received: number;
+        bytes_total: number;
+        speed_mbps: number;
+        stage: string;
+        is_downloading: boolean;
+        status: string;
+        pending_auth?: any[];
+        error?: string;
+      }
+    > = {};
     const activeJobs = ledgerModel.getActiveFlacapiJobs();
-    
+
     for (const job of activeJobs) {
       const trackId = job.source_channel; // track_id is stored in source_channel
       if (!trackId) continue;
@@ -270,6 +447,10 @@ const flacapiService = {
           original_filename: job.original_filename,
           created_at: job.created_at,
           progress: 100,
+          bytes_received: job.file_size || 0,
+          bytes_total: job.file_size || 0,
+          speed_mbps: 0,
+          stage: 'ingesting',
           is_downloading: true,
           status: 'finalizing'
         };
@@ -280,6 +461,10 @@ const flacapiService = {
           original_filename: job.original_filename,
           created_at: job.created_at,
           progress: memProgress ? memProgress.progress : 0,
+          bytes_received: memProgress ? memProgress.bytes_received : 0,
+          bytes_total: memProgress ? memProgress.bytes_total : 0,
+          speed_mbps: memProgress ? memProgress.speed_mbps : 0,
+          stage: memProgress ? memProgress.stage : '',
           is_downloading: true,
           status: memProgress ? memProgress.status : 'preparing',
           pending_auth: memProgress?.pending_auth,
@@ -287,6 +472,32 @@ const flacapiService = {
         };
       }
     }
+
+    // Include recent verification challenges so Dashboard can present Verify Session even when Flacapi marked status='failed'
+    const now = Date.now();
+    for (const [id, challenge] of pendingAuthChallenges.entries()) {
+      if (now - challenge.updatedAt > PENDING_AUTH_TTL_MS) {
+        pendingAuthChallenges.delete(id);
+        continue;
+      }
+      if (!progressMap[challenge.trackId]) {
+        progressMap[challenge.trackId] = {
+          jobId: challenge.jobId,
+          original_filename: challenge.original_filename,
+          created_at: challenge.created_at,
+          progress: 0,
+          bytes_received: 0,
+          bytes_total: 0,
+          speed_mbps: 0,
+          stage: '',
+          is_downloading: false,
+          status: 'failed',
+          pending_auth: challenge.pending_auth,
+          error: challenge.error
+        };
+      }
+    }
+
     return progressMap;
   }
 };
